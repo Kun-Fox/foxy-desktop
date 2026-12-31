@@ -184,7 +184,7 @@
         if (name === 'logout') { dirtyRef.current = false; setCatalog(null); window.localStorage.removeItem(CATALOG_KEY); await refresh() }
         if (data.status) setStatus(data.status)
         if (data.voice?.audio === false) setNotice(data.voice.warning || data.voice.note || '已进入语音频道，但未建立音频')
-        else setNotice(name === 'start' ? '已连接 OOPZ' : name === 'stop' ? '已断开 OOPZ' : name === 'logout' ? '已退出 OOPZ 登录' : name === 'end' ? '已退出语音频道' : name === 'tts' ? 'TTS 已播放' : '操作完成')
+        else setNotice(name === 'start' ? '已连接 OOPZ' : name === 'stop' ? '已断开 OOPZ' : name === 'logout' ? '已退出 OOPZ 登录' : name === 'end' ? ['已退出语音频道',data.memoryState].filter(Boolean).join(' · ') : name === 'tts' ? 'TTS 已播放' : '操作完成')
       } catch (err) {
         if (id === actionId.current) setError(err.message)
       } finally {
@@ -388,12 +388,13 @@
             h('select', { value: settings.memoryPresetId || '', onChange: (e) => setField('memoryPresetId', e.target.value) },
               h('option', { value: '' }, '默认 foxy3'),
               presetOptions.map((preset) => h('option', { key: preset.id, value: preset.id }, preset.label || preset.id)))),
-          h(Field, { label: '记忆归属', hint: '语音自动回复只参考当前通话，不读取其他会话的聊天记录。' },
-            h('p', { className: 'fo-muted' }, settings.memoryPresetId || 'foxy3')),
+          h(Field, { label: '记忆归属', hint: '本地按角色归属，LivingMemory 使用长期记忆页链接的 Koishi 预设。' },
+            h('p', { className: 'fo-muted' }, status?.linkedMemoryPreset ? 'Koishi · ' + status.linkedMemoryPreset : '本地 · ' + (settings.memoryPresetId || 'foxy3'))),
         ),
         h(Field, { label: '系统提示词（附加）', hint: '追加在 persona 后；不会替代 Foxy 预设。' },
           h('textarea', { rows: 5, value: settings.systemPrompt || '', onChange: (e) => setField('systemPrompt', e.target.value) })),
-        h(Toggle, { checked: settings.enableMemory, onChange: (v) => setField('enableMemory', v), label: '写入 Foxy 记忆', hint: '开启后，结束通话时可使用模型生成摘要并写入长期记忆。关闭后只保留本地通话记录。' }),
+        h(Toggle, { checked: settings.enableMemory, onChange: (v) => setField('enableMemory', v), label: '写入 OOPZ 长期记忆', hint: '正常结束时写入生成的通话摘要，文字回复成功后保存双方发言。连接 Koishi 时写入共享库。关闭后仍保留本地通话记录。' }),
+        h(Toggle, { checked: settings.recallMemory, onChange: (v) => setField('recallMemory', v), label: '召回同频道记忆', hint: '语音和文字分别检索同一分区与频道的活跃记忆，作为回复背景。不读取桌面私聊或其他频道。' }),
       ),
 
       tab === '运行记录' && h(Section, { title: '运行状态', description: 'OOPZ 连接、最近消息与通话记录。' },

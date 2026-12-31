@@ -66,17 +66,19 @@ export const DEFAULTS = {
   llmModel: 'deepseek-chat',
   llmApiKey: '',
   enableMemory: true,
+  recallMemory: true,
   memoryPresetId: '',
   debug: false,
   systemPrompt: '',
 }
 
-const BOOLEAN_KEYS = new Set(['fuzzyWake', 'interruptible', 'azureAutoEmotion', 'enabled', 'replyEnabled', 'voiceEnabled', 'voiceOnly', 'autoJoinVoice', 'autoStartSidecar', 'enableMemory', 'debug'])
+const BOOLEAN_KEYS = new Set(['fuzzyWake', 'interruptible', 'azureAutoEmotion', 'enabled', 'replyEnabled', 'voiceEnabled', 'voiceOnly', 'autoJoinVoice', 'autoStartSidecar', 'enableMemory', 'recallMemory', 'debug'])
 const NUMBER_KEYS = new Set(['maxCallMinutes', 'vadSilenceMs', 'vadMinSpeechMs', 'vadMaxUtteranceMs', 'vadThreshold'])
 const SECRET_KEYS = new Set(['jwtToken', 'privateKey', 'llmApiKey', 'azureKey'])
 
 export function normalizeSettings(input = {}) {
   const next = { ...DEFAULTS, ...(input || {}) }
+  if (input?.recallMemory === undefined) next.recallMemory = next.enableMemory
   for (const key of BOOLEAN_KEYS) next[key] = next[key] === true
   next.maxCallMinutes = Math.max(1, Math.min(240, Number(next.maxCallMinutes) || 60))
   next.triggerWords = Array.isArray(next.triggerWords)

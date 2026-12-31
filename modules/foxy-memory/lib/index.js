@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { readFileSync } from 'node:fs'
+import { copyFileSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -128,9 +128,19 @@ export function apply(ctx, config = {}) {
     ctx.logger?.warn?.(`[foxy-memory] failed to load ${entriesFile}: ${error instanceof Error ? error.message : String(error)}`)
   })
 
+  // Serialise appends with file replacement (archive, trim, reload).
+  let writes = ready
+  function mutate(fn) {
+    const next = writes.then(fn)
+    writes = next.catch(() => {})
+    return next
+  }
+
   async function reload() {
-    entries.clear()
-    await init()
+    return mutate(async () => {
+      entries.clear()
+      await init()
+    })
   }
 
   async function record(input = {}) {
@@ -145,7 +155,7 @@ export function apply(ctx, config = {}) {
     const platform = normalizePlatform(input.platform || input.sourceLabel)
     const sourceLabel = input.sourceLabel || (platform === 'desktop' ? 'Foxy 桌面版' : platform)
     const speaker = String(
-      input.speaker || (role === 'assistant' ? config.assistantLabel || 'Foxy' : config.userLabel || 'kunfox'),
+      input.speaker || input.speakerLabel || (role === 'assistant' ? config.assistantLabel || 'Foxy' : config.userLabel || 'kunfox'),
     )
     const last = [...entries.values()].at(-1)
     if (
@@ -154,6 +164,8 @@ export function apply(ctx, config = {}) {
       last.presetId === presetId &&
       last.sessionId === sessionId &&
       last.platform === platform &&
+      last.speaker === speaker &&
+      last.status === 'active' &&
       last.content === content &&
       Math.abs(Number(input.at || Date.now()) - last.createdAt) < 1000
     ) {
@@ -167,6 +179,10 @@ export function apply(ctx, config = {}) {
       sessionId,
       platform,
       sourceLabel,
+      sourceConversationId: input.conversationId || '',
+      channelId: input.channelId || '',
+      eventType: input.eventType || '',
+      speakerKey: input.speakerKey || '',
       speaker,
       role,
       type: 'conversation',
@@ -178,9 +194,9 @@ export function apply(ctx, config = {}) {
       createdAt: now,
       updatedAt: now,
     })
-    entries.set(entry.id, entry)
     await appendFile(entriesFile, `${JSON.stringify(entry)}\n`, 'utf8')
 
+    entries.set(entry.id, entry)
     let trimmed = false
     while (entries.size > maxEntries) {
       const oldest = entries.keys().next().value
@@ -196,6 +212,9 @@ export function apply(ctx, config = {}) {
     await ready
     const presetId = String(input.presetId || 'foxy3')
     const limit = Math.min(maxContextEntries, Math.max(1, Number(input.limit) || maxContextEntries))
+    if (input.platform === 'oopz') {
+      return scopedContext([...entries.values()].filter(entry => entry.presetId === presetId), input, limit)
+    }
     const picked = [...entries.values()]
       .filter((entry) => entry.presetId === presetId && entry.status === 'active')
       .slice(-limit)
@@ -212,15 +231,44 @@ export function apply(ctx, config = {}) {
     return lines.reverse().join('\n')
   }
 
+  function scopedContext(rows, input, limit) {
+    if (!input.conversationId) return ''
+    const terms = String(input.query || '').toLowerCase().match(/[a-z0-9]{2,}|[\u4e00-\u9fff]{2,}/g) || []
+    const tokens = new Set()
+    for (const term of terms) {
+      tokens.add(term)
+      if (/^[\u4e00-\u9fff]/.test(term)) {
+        for (let i=0; i<term.length-1; i++) tokens.add(term.slice(i,i+2))
+      }
+    }
+    const picked = rows.filter(row =>
+      row.platform === 'oopz' && row.status === 'active' && row.sourceConversationId === input.conversationId
+    ).map(row => {
+      const body = String(row.content || '').toLowerCase()
+      const score = [...tokens].reduce((n, word) => n + Number(body.includes(word)), 0)
+      return {row,score,at:+new Date(row.createdAt)}
+    }).sort((a,b) => b.score-a.score || b.at-a.at).slice(0,limit)
+    return picked.sort((a,b)=>a.at-b.at).map(({row}) => {
+      const label = row.speaker ? row.speaker + '：' : ''
+      return label + clip(row.content, 600)
+    }).join('\n').slice(-2400)
+  }
+
   async function listPage(input = {}) {
     await ready
     const presetId = input.presetId === undefined ? undefined : String(input.presetId)
     const status = input.status === undefined ? 'active' : String(input.status)
     const limit = Math.min(500, Math.max(1, Number(input.limit) || 50))
-    const matched = [...entries.values()].filter(
-      (entry) => (presetId === undefined || entry.presetId === presetId) && (status === '*' || entry.status === status),
-    )
-    return { items: matched.slice(-limit), total: matched.length }
+    const start = Math.max(0, (Math.floor(Number(input.page) || 1) - 1) * limit)
+    const needle = String(input.keyword || '').trim().toLowerCase()
+    const matched = [...entries.values()].filter(entry =>
+      (presetId === undefined || entry.presetId === presetId) &&
+      (status === '*' || status === 'all' || entry.status === status) &&
+      (!input.platform || entry.platform === normalizePlatform(input.platform)) &&
+      (!needle || [entry.content,entry.summary,entry.speaker,entry.sourceLabel,entry.platform,...entry.keywords]
+        .join('\n').toLowerCase().includes(needle))
+    ).reverse().sort((a,b) => b.createdAt-a.createdAt)
+    return { items: matched.slice(start,start+limit), total: matched.length }
   }
 
   async function list(input = {}) {
@@ -231,26 +279,17 @@ export function apply(ctx, config = {}) {
     await ready
     const needle = String(query || '').trim().toLowerCase()
     if (!needle) return []
-    const presetId = input.presetId === undefined ? undefined : String(input.presetId)
-    const limit = Math.min(200, Math.max(1, Number(input.limit) || 20))
-    return [...entries.values()]
-      .filter((entry) => entry.status === 'active')
-      .filter((entry) => presetId === undefined || entry.presetId === presetId)
-      .filter((entry) =>
-        `${entry.content}\n${entry.keywords.join(' ')}\n${entry.platform}\n${entry.speaker}`.toLowerCase().includes(needle),
-      )
-      .slice(-limit)
-      .reverse()
+    return (await listPage({...input,keyword:needle,limit:input.limit || 20})).items
   }
 
   async function archive(id) {
     await ready
     const entry = entries.get(String(id))
     if (!entry) return null
-    entry.status = 'archived'
-    entry.updatedAt = Date.now()
-    await rewrite()
-    return entry
+    const archived = {...entry,status:'archived',updatedAt:Date.now()}
+    entries.set(entry.id,archived)
+    try { await rewrite() } catch (error) { entries.set(entry.id,entry); throw error }
+    return archived
   }
 
   function stats() {
@@ -262,18 +301,18 @@ export function apply(ctx, config = {}) {
       byPlatform[entry.platform] ??= { active: 0, archived: 0 }
       byPlatform[entry.platform][entry.status === 'archived' ? 'archived' : 'active'] += 1
     }
-    return { dataDir, entriesFile, total: entries.size, byPreset, byPlatform }
+    return { dataDir, entriesFile, provider:'local', total: entries.size, byPreset, byPlatform, platforms:byPlatform }
   }
 
   const provider = Object.freeze({
     name: 'local',
     version: 1,
-    record,
+    record: input => mutate(() => record(input)),
     context,
     list,
     listPage,
     search,
-    archive,
+    archive: id => mutate(() => archive(id)),
     stats,
   })
 
@@ -287,6 +326,20 @@ export function apply(ctx, config = {}) {
   const syncIntervalMs = Math.max(5000, Number(config.syncIntervalMs) || 60000)
   const pendingBySession = new Map()
   let flushTimer
+  const inFlight = new Map()
+  const queuePath = join(dataDir, 'pending-' + createHash('sha256').update(bridgeUrl).digest('hex').slice(0,16) + '.json')
+  let saving = Promise.resolve()
+  let ingestError = ''
+  async function saveQueue() {
+    const job = saving.then(async () => {
+      await ready
+      const rows = [...pendingBySession].filter(([,messages]) => messages.length)
+      await writeFile(queuePath+'.tmp', JSON.stringify(rows), 'utf8')
+      await rename(queuePath+'.tmp',queuePath)
+    })
+    saving = job.catch(() => {})
+    return job
+  }
 
   function pendingFor(sessionId) {
     const key = String(sessionId || 'default')
@@ -294,30 +347,45 @@ export function apply(ctx, config = {}) {
     return pendingBySession.get(key)
   }
 
-  async function flushSession(sessionId) {
-    const key = String(sessionId || 'default')
-    const messages = pendingBySession.get(key)
+  async function flushSession(key) {
+    if (inFlight.has(key)) return inFlight.get(key)
+    const task = ingest(key).finally(() => inFlight.delete(key))
+    inFlight.set(key,task)
+    return task
+  }
+
+  async function ingest(key) {
+    const queue = pendingBySession.get(key)
+    const messages = queue?.slice()
     if (!messages?.length) return { created: 0 }
     try {
       const first = messages[0] || {}
       const result = await bridgePost('/ingest', {
-        presetId: bridgePresetId,
-        sessionId: key,
+        presetId: first.presetId,
+        sessionId: first.sessionId,
+        conversationId: first.conversationId || undefined,
         scene: first.scene || 'desktop',
         platform: first.platform || 'desktop',
         channelType: first.channelType || 'private',
         channelId: first.channelId || key,
         eventType: first.eventType || 'conversation',
+        keywords: first.platform === 'oopz' || first.platform === 'desktop'
+          ? [first.platform,first.sourceLabel].filter(Boolean) : undefined,
         sourceLabel: first.sourceLabel || 'Foxy 桌面版',
         messages,
       })
-      pendingBySession.delete(key)
+      if (Number(result.created) !== messages.length) throw new Error('写入数量与请求不匹配')
+      sourceCache.delete(first.platform)
+      queue.splice(0,messages.length)
+      if (!queue.length) pendingBySession.delete(key)
+      ingestError = ''
+      await saveQueue()
       void syncBridge().catch(() => {})
       ctx.logger?.info?.(`[foxy-memory] flushed ${messages.length} messages -> ${result.created || 0} memories`)
       return result
     } catch (error) {
       ctx.logger?.warn?.(`[foxy-memory] ingest failed; keeping ${messages.length} pending: ${error instanceof Error ? error.message : String(error)}`)
-      if (messages.length > 200) messages.splice(0, messages.length - 200)
+      ingestError = '写入共享记忆失败，待写入内容已保留。请检查记忆服务后重试。'
       return { created: 0, pending: messages.length }
     }
   }
@@ -329,11 +397,6 @@ export function apply(ctx, config = {}) {
   async function bridgePost(path, body = {}) {
     if (!bridgeUrl) throw new Error('foxy-memory bridgeUrl is not configured')
     const url = new URL(`${bridgeUrl}${path}`)
-    for (const [key, value] of Object.entries(body)) {
-      if (value === undefined || value === null) continue
-      if (typeof value === 'object') continue
-      if (String(value).trim()) url.searchParams.set(key, String(value))
-    }
     const response = await fetch(url, {
       method: 'POST',
       headers: {
@@ -343,8 +406,8 @@ export function apply(ctx, config = {}) {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(bridgeTimeoutMs),
     })
-    const data = await response.json().catch(() => ({}))
-    if (!response.ok || data?.ok === false) {
+    const data = await response.json().catch(() => null)
+    if (!data || !response.ok || data.ok === false) {
       throw new Error(data?.error || `bridge HTTP ${response.status}`)
     }
     return data
@@ -356,7 +419,11 @@ export function apply(ctx, config = {}) {
 
   function bridgePlatforms(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
-    return Object.fromEntries(Object.entries(value).filter(([, count]) => Number.isFinite(Number(count))))
+    const counts = Object.fromEntries(Object.entries(value).filter(([, count]) => Number.isFinite(Number(count))))
+    for (const key of ['oopz','desktop']) {
+      if (bridgeSummary.platforms[key] && !counts[key]) counts[key]=bridgeSummary.platforms[key]
+    }
+    return counts
   }
 
   async function syncBridge() {
@@ -379,6 +446,9 @@ export function apply(ctx, config = {}) {
 
   async function syncNow() {
     try {
+      await flushAll()
+      if (ingestError) throw new Error(ingestError)
+      sourceCache.clear()
       const summary = await syncBridge()
       return { ok: true, ...summary, provider: 'livingmemory' }
     } catch (error) {
@@ -387,7 +457,60 @@ export function apply(ctx, config = {}) {
     }
   }
 
+  // Earlier Koishi providers keep the conversation id but leave unknown platforms blank.
+  // Use a searchable marker to find candidates, then validate the actual source.
+  const sourceCache = new Map()
+  function identify(row) {
+    const source = String(row.sourceConversationId || '').split(':',1)[0]
+    if (source === 'oopz' || source === 'desktop') return {...row,platform:source}
+    return row
+  }
+
+  async function sourceRows(platform) {
+    const cached = sourceCache.get(platform)
+    if (cached && (cached.loading || Date.now()-cached.at < 15000)) return cached.result
+    const presetId = bridgePresetId
+    const entry = {loading:true}
+    entry.result = (async()=>{
+      const rows = new Map()
+      let page = 1
+      while (true) {
+        const result = await bridgePost('/list',{
+          presetId, status:'all', keyword:platform === 'oopz' ? 'oopz' : 'Foxy 桌面版', page, pageSize:100,
+        })
+        const batch = result.items || []
+        for (const row of batch.map(identify)) {
+          if (row.platform === platform && row.presetId === presetId) rows.set(row.id,row)
+        }
+        if (batch.length < 100 || page*100 >= result.total) break
+        page++
+      }
+      if (bridgePresetId !== presetId || sourceCache.get(platform) !== entry) return []
+      if (rows.size) bridgeSummary.platforms[platform] = rows.size
+      else delete bridgeSummary.platforms[platform]
+      entry.at = Date.now()
+      entry.loading = false
+      return [...rows.values()]
+    })().catch(error=>{
+      if (sourceCache.get(platform) === entry) sourceCache.delete(platform)
+      throw error
+    })
+    sourceCache.set(platform,entry)
+    return entry.result
+  }
+
   async function bridgeListPage(input = {}) {
+    if (input.platform === 'oopz' || input.platform === 'desktop') {
+      const rows = await sourceRows(input.platform)
+      const status = input.status || 'active'
+      const needle = String(input.keyword || '').trim().toLowerCase()
+      const filtered = rows.filter(row =>
+        (['*','all'].includes(status) || row.status===status) &&
+        (!needle || [row.content,row.summary,row.sourceLabel,...(row.keywords||[])].join('\n').toLowerCase().includes(needle)))
+      const limit = Math.min(100,Math.max(1,Number(input.limit)||50))
+      const start = Math.max(0,(Number(input.page||1)-1)*limit)
+      return {items:filtered.slice(start,start+limit),total:filtered.length}
+    }
     const status = input.status === '*' ? 'all' : input.status || 'active'
     const result = await bridgePost('/list', {
       presetId: bridgePresetId,
@@ -397,14 +520,17 @@ export function apply(ctx, config = {}) {
       page: input.page || 1,
       pageSize: input.limit || input.pageSize || 50,
     })
-    const items = Array.isArray(result.items) ? result.items : []
+    const items = Array.isArray(result.items) ? result.items.map(identify) : []
     const total = Number(result.total)
     const platforms = bridgePlatforms(result.facets?.platforms)
+    for (const entry of items) {
+      if (entry.platform && !platforms[entry.platform]) platforms[entry.platform] = 1
+    }
     bridgeSummary = {
       // 仅无筛选的活跃列表代表整个记忆池的总数。
-      total: status === 'active' && !input.platform && !input.keyword && Number(input.page || 1) === 1 && Number.isFinite(total)
+      total: result.facets?.statuses?.active ?? (status === 'active' && !input.platform && !input.keyword && Number(input.page || 1) === 1 && Number.isFinite(total)
         ? total
-        : bridgeSummary.total,
+        : bridgeSummary.total),
       platforms: Object.keys(platforms).length ? platforms : bridgeSummary.platforms,
       syncedAt: Date.now(),
     }
@@ -413,6 +539,7 @@ export function apply(ctx, config = {}) {
 
   function bridgePlatformLabel(value) {
     const platform = String(value || '').toLowerCase()
+    if (platform === 'oopz') return 'OOPZ'
     if (platform === 'qq') return 'QQ'
     if (platform === 'weibo') return '微博'
     if (platform === 'bilibili') return 'B站'
@@ -448,6 +575,8 @@ export function apply(ctx, config = {}) {
     const value = String(presetId || '').trim()
     if (!value) throw new Error('presetId is required')
     await flushAll()
+    if (pendingBySession.size) throw new Error('仍有待写入记忆，请先完成同步')
+    sourceCache.clear()
     bridgePresetId = value
     let saved = {}
     try { saved = JSON.parse(readFileSync(settingsFile, 'utf8')) } catch {}
@@ -464,8 +593,10 @@ export function apply(ctx, config = {}) {
         version: 1,
         async record(input = {}) {
           const sessionId = String(input.sessionId || 'default')
-          const messages = pendingFor(sessionId)
+          const key = JSON.stringify([bridgePresetId,input.platform || 'desktop',input.conversationId || '',sessionId])
+          const messages = pendingFor(key)
           messages.push({
+            sessionId, presetId:bridgePresetId, conversationId:input.conversationId,
             role: input.role,
             text: input.text,
             at: input.at || Date.now(),
@@ -480,7 +611,11 @@ export function apply(ctx, config = {}) {
             title: input.title || '',
             url: input.url || '',
           })
-          if (messages.length >= batchSize) await flushSession(sessionId)
+          await saveQueue()
+          if (input.platform === 'oopz' && !inFlight.has(key)) {
+            // Do not hold the call open for a slow or disconnected bridge.
+            await Promise.race([flushSession(key),new Promise(resolve=>setTimeout(resolve,2000).unref())])
+          } else if (messages.length >= batchSize) await flushSession(key)
           return {
             id: `pending:${sessionId}`,
             presetId: bridgePresetId,
@@ -496,6 +631,10 @@ export function apply(ctx, config = {}) {
           const limit = Math.min(maxContextEntries, Math.max(1, Number(input.limit) || maxContextEntries))
           const query = String(input.query || '').trim()
           try {
+            if (input.platform === 'oopz') {
+              if (!input.conversationId) return ''
+              return scopedContext(await sourceRows('oopz'),input,limit)
+            }
             if (query) {
               const result = await bridgePost('/context', {
                 presetId: bridgePresetId,
@@ -527,12 +666,15 @@ export function apply(ctx, config = {}) {
             return await bridgeListPage(input)
           } catch (error) {
             ctx.logger?.warn?.(`[foxy-memory] bridge list failed, falling back to local: ${error instanceof Error ? error.message : String(error)}`)
-            const items = await list(input)
-            return { items, total: items.length }
+            lastSyncError = '共享记忆读取失败，正在显示本地记录'
+            return {...await listPage(input),fallback:true}
           }
         },
         async search(query, input = {}) {
           try {
+            if (input.platform || input.status) {
+              return (await bridgeListPage({...input,keyword:query})).items
+            }
             const result = await bridgePost('/search', {
               presetId: bridgePresetId,
               query,
@@ -559,13 +701,19 @@ export function apply(ctx, config = {}) {
         async sync() {
           return await syncNow()
         },
-        archive,
+        async archive(id) {
+          const result = await bridgePost('/archive',{presetId:bridgePresetId,ids:[id]})
+          if (!Number(result.archived)) return null
+          sourceCache.clear()
+          await syncBridge().catch(()=>{})
+          return {id,status:'archived'}
+        },
         stats() {
           const pending = [...pendingBySession.values()].reduce((sum, list) => sum + list.length, 0)
           const synced = bridgeSummary.syncedAt
             ? { total: bridgeSummary.total, platforms: bridgeSummary.platforms, syncedAt: bridgeSummary.syncedAt }
             : {}
-          return { ...stats(), ...synced, provider: 'livingmemory', bridgeUrl, bridgePresetId, pending, lastSyncError }
+          return { ...stats(), ...synced, provider: 'livingmemory', bridgeUrl, bridgePresetId, pending, lastSyncError:ingestError || lastSyncError }
         },
       })
     : null
@@ -581,6 +729,17 @@ export function apply(ctx, config = {}) {
   flushTimer.unref?.()
   let syncTimer
   if (bridgeProvider && active === bridgeProvider) {
+    try {
+      for (const [key,messages] of JSON.parse(readFileSync(queuePath,'utf8'))) {
+        if (Array.isArray(messages) && messages.length) pendingBySession.set(key,messages)
+      }
+    } catch (error) {
+      if (error.code !== 'ENOENT') {
+        const copy = queuePath + '.damaged-' + Date.now()
+        copyFileSync(queuePath,copy)
+        ingestError = '待写入队列读取异常，原文件已备份，请检查本地记忆目录'
+      }
+    }
     void syncBridge().catch((error) => ctx.logger?.warn?.(`[foxy-memory] bridge sync failed: ${error instanceof Error ? error.message : String(error)}`))
     syncTimer = setInterval(() => {
       void syncBridge().catch((error) => ctx.logger?.warn?.(`[foxy-memory] bridge sync failed: ${error instanceof Error ? error.message : String(error)}`))
@@ -591,9 +750,10 @@ export function apply(ctx, config = {}) {
   ctx.provide('foxyMemory', active)
   ctx.logger?.info?.(`[foxy-memory] ready; provider=${active.name}; file=${entriesFile}${bridgeUrl ? `; bridge=${bridgeUrl}` : ''}`)
 
-  ctx.route('/api/foxy-memory/stats', ['GET'], async () =>
-    json({ ok: true, stats: typeof active.stats === 'function' ? active.stats() : {} }),
-  )
+  ctx.route('/api/foxy-memory/stats', ['GET'], async () => {
+    await ready
+    return json({ ok:true,stats:active.stats() })
+  })
 
   ctx.route('/api/foxy-memory/sync', ['POST'], async () => {
     if (typeof active.sync !== 'function') {
@@ -639,7 +799,8 @@ export function apply(ctx, config = {}) {
       ok: true,
       items,
       total: Number.isFinite(total) ? total : items.length,
-      stats: typeof active.stats === 'function' ? active.stats() : {},
+      fallback:!!page.fallback,
+      stats: page.fallback ? {...provider.stats(),lastSyncError} : active.stats(),
     })
   })
 
@@ -649,6 +810,7 @@ export function apply(ctx, config = {}) {
     const input = {
       presetId: url.searchParams.get('presetId') || undefined,
       platform: url.searchParams.get('platform') || undefined,
+      status: url.searchParams.get('status') || 'active',
       limit: Number(url.searchParams.get('limit')) || 20,
     }
     const items = query ? await active.search(query, input) : []
@@ -659,6 +821,8 @@ export function apply(ctx, config = {}) {
     const body = await readJsonBody(request)
     const id = String(body.id || '').trim()
     if (!id) return json({ ok: false, error: '缺少记忆 ID' }, 400)
+    if (body.provider && body.provider !== active.name) return json({ok:false,error:'存储方式已变化，请刷新'},409)
+    if (active === bridgeProvider && body.presetId && body.presetId !== bridgePresetId) return json({ok:false,error:'预设已变化，请刷新'},409)
     const item = await active.archive(id)
     if (!item) return json({ ok: false, error: '记忆不存在' }, 404)
     return json({ ok: true, item })
@@ -674,7 +838,7 @@ export function apply(ctx, config = {}) {
     dispose: () => {
       clearInterval(flushTimer)
       clearInterval(syncTimer)
-      const pending = flushAll()
+      const pending = Promise.all([writes, flushAll()])
       disposeLocal()
       disposeBridge?.()
       return pending

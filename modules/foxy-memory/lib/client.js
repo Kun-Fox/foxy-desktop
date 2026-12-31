@@ -77,37 +77,33 @@
     const [presetBusy, setPresetBusy] = useState(false)
     const [syncBusy, setSyncBusy] = useState(false)
 
-    const sortOldest = (list) => [...list].sort((a, b) => {
-      const left = Date.parse(a.createdAt || a.updatedAt || 0)
-      const right = Date.parse(b.createdAt || b.updatedAt || 0)
-      return (Number.isFinite(left) ? left : 0) - (Number.isFinite(right) ? right : 0)
-    })
-
+    const [page,setPage] = useState(1)
+    const [matched,setMatched] = useState(0)
+    const [fallback,setFallback] = useState(false)
+    const sequence = useRef(0)
+    const pageSize = 50
     const load = useCallback(async (silent = false) => {
+      const id = ++sequence.current
       if (!silent) setLoading(true)
       setError('')
       try {
-        const params = new URLSearchParams({
-          status,
-          pageSize: '100',
-        })
+        const params = new URLSearchParams({status,pageSize,page})
         if (platform) params.set('platform', platform)
-        if (query.trim()) {
-          params.set('q', query.trim())
-          const result = await request(`/search?${params.toString()}`)
-          setItems(result.items || [])
-          setStats((current) => result.stats || current)
-        } else {
-          const result = await request(`/list?${params.toString()}`)
-          setItems(sortOldest(result.items || []))
-          setStats(result.stats || {})
-        }
+        if (query.trim()) params.set('keyword',query.trim())
+        const result = await request('/list?' + params)
+        if (id !== sequence.current) return
+        const count = result.total || 0
+        setMatched(count)
+        setFallback(!!result.fallback)
+        setItems(result.items || [])
+        setStats(result.stats || {})
+        if (page > 1 && !result.items?.length) setPage(Math.max(1,Math.ceil(count/pageSize)))
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : String(cause))
+        if (id === sequence.current) setError(cause.message || String(cause))
       } finally {
-        if (!silent) setLoading(false)
+        if (id === sequence.current) setLoading(false)
       }
-    }, [platform, query, status])
+    }, [platform, query, status, page])
 
     const loadPresets = useCallback(async () => {
       try {
@@ -124,20 +120,13 @@
       if (stats.provider === 'livingmemory') void loadPresets()
     }, [stats.provider, loadPresets])
 
-    const loadRef = useRef(load)
-    const queryRef = useRef(query)
     useEffect(() => {
-      loadRef.current = load
-      queryRef.current = query
-    }, [load, query])
-
-    useEffect(() => {
-      void load()
-      // 面板常驻时持续拉取 Koishi 新记忆；用户正在搜索或页面隐藏时暂停。
-      return window.observePage('foxy-memory', () => {
-        if (!queryRef.current.trim()) void loadRef.current(true)
-      }, 15000)
-    }, [])
+      const timer = setTimeout(() => void load(),query.trim() ? 280 : 0)
+      const stop = window.observePage('foxy-memory', () => {
+        if (!query.trim() && page === 1) void load(true)
+      },15000)
+      return () => { clearTimeout(timer); stop(); sequence.current++ }
+    },[load])
 
     const linkPreset = async () => {
       if (!presetId) return
@@ -180,7 +169,7 @@
       try {
         await request('/archive', {
           method: 'POST',
-          body: JSON.stringify({ id: item.id }),
+          body: JSON.stringify({ id:item.id, provider:stats.provider, presetId:stats.bridgePresetId }),
         })
         setNotice('已归档')
         await load()
@@ -189,7 +178,7 @@
       }
     }
 
-    const platforms = stats.platforms || {}
+    const platforms = stats.platforms || stats.byPlatform || {}
     const total = stats.total ?? stats.count ?? items.length
 
     return h(
@@ -203,7 +192,7 @@
           null,
           h('p', { className: 'fm-eyebrow' }, ''),
           h('h1', null, '长期记忆'),
-          h('p', { className: 'fm-subtitle' }, '可按来源检索和归档记忆。停留在本页时每 15 秒刷新一次，搜索时暂停。'),
+          h('p', { className: 'fm-subtitle' }, '可按来源检索和归档记忆。首页每 15 秒刷新一次，搜索或翻页时暂停。'),
         ),
         h(
           'div',
@@ -221,9 +210,9 @@
       h(
         'section',
         { className: 'fm-stats' },
-        h('div', { className: 'fm-stat' }, h('span', null, '记忆总数'), h('strong', null, total)),
+        h('div', { className: 'fm-stat' }, h('span', null, stats.provider === 'livingmemory' ? '活跃记忆' : '记忆总数'), h('strong', null, total)),
         h('div', { className: 'fm-stat' }, h('span', null, '待写入'), h('strong', null, stats.pending || 0)),
-        h('div', { className: 'fm-stat' }, h('span', null, '来源平台'), h('strong', null, Object.keys(platforms).length || '—')),
+        h('div', { className: 'fm-stat' }, h('span', null, '来源平台'), h('strong', null, Object.keys(platforms).length)),
         h('div', { className: 'fm-stat' }, h('span', null, '存储方式'), h('strong', null, stats.provider === 'livingmemory' ? 'LivingMemory' : '本地存储')),
       ),
       stats.provider === 'livingmemory' && h(
@@ -250,7 +239,7 @@
           className: 'fm-input fm-search',
           value: query,
           placeholder: '搜索内容、说话人或关键词…',
-          onChange: (event) => setQuery(event.target.value),
+          onChange: (event) => { setPage(1); setQuery(event.target.value) },
           onKeyDown: (event) => {
             if (event.key === 'Enter') void load()
           },
@@ -260,10 +249,10 @@
           {
             className: 'fm-input',
             value: platform,
-            onChange: (event) => setPlatform(event.target.value),
+            onChange: (event) => { setPage(1); setPlatform(event.target.value) },
           },
           h('option', { value: '' }, '全部平台'),
-          ...['qq', 'weibo', 'bilibili', 'desktop'].map((key) =>
+          ...Array.from(new Set(['oopz','qq','weibo','bilibili','desktop',...Object.keys(platforms).filter(k=>k!=='dsh')])).map((key) =>
             h('option', { key, value: key }, platformLabel(key)),
           ),
         ),
@@ -272,7 +261,7 @@
           {
             className: 'fm-input',
             value: status,
-            onChange: (event) => setStatus(event.target.value),
+            onChange: (event) => { setPage(1); setStatus(event.target.value) },
           },
           h('option', { value: 'active' }, '活跃'),
           h('option', { value: '*' }, '全部状态'),
@@ -280,12 +269,16 @@
         ),
         h('button', { type: 'button', className: 'fm-button', onClick: () => void load(), disabled: loading }, '查询'),
       ),
+      h('div',{className:'fm-toolbar'},
+        h('span',{className:'fm-sync'},(platform ? platformLabel(platform) : '全部平台') + ' · ' + matched + ' 条 · ' + page + ' / ' + Math.max(1,Math.ceil(matched/pageSize)) + ' 页'),
+        matched > pageSize && h('button',{className:'fm-button',disabled:loading || page===1,onClick:()=>setPage(page-1)},'上一页'),
+        matched > pageSize && h('button',{className:'fm-button',disabled:loading || page*pageSize>=matched,onClick:()=>setPage(page+1)},'下一页')),
       h(
         'section',
         { className: 'fm-list' },
         items.length === 0
           ? h('div', { className: 'fm-empty' }, loading ? '读取中…' : '没有匹配的记忆。')
-          : items.slice().reverse().map((item) =>
+          : items.map((item) =>
               h(
                 'article',
                 { className: 'fm-card', key: String(item.id || `${item.createdAt}-${item.content}`) },
@@ -293,7 +286,7 @@
                   'div',
                   { className: 'fm-card-head' },
                   h('div', null, h('strong', null, item.speaker || item.role || 'Foxy'), h('span', { className: 'fm-time' }, formatTime(item.createdAt))),
-                  h('div', { className: 'fm-card-badges' }, h(Badge, null, platformLabel(item.platform || item.sourceLabel)), item.status ? h(Badge, null, item.status) : null),
+                  h('div', { className: 'fm-card-badges' }, h(Badge, null, item.platform === 'oopz' ? (item.sourceConversationId?.startsWith('oopz:oopz_voice:') || item.sourceLabel === 'OOPZ 语音' ? 'OOPZ 语音' : item.sourceConversationId?.startsWith('oopz:oopz_text:') ? 'OOPZ 文字' : 'OOPZ') : platformLabel(item.platform || item.sourceLabel)), item.status ? h(Badge, null, ({active:'活跃',archived:'已归档'})[item.status] || item.status) : null),
                 ),
                 h('p', { className: 'fm-content' }, item.content || item.summary || '（无内容）'),
                 item.keywords?.length ? h('div', { className: 'fm-keywords' }, item.keywords.map((word) => h('span', { key: word }, word))) : null,
@@ -301,7 +294,7 @@
                   'div',
                   { className: 'fm-card-foot' },
                   h('span', null, item.presetId || 'foxy3'),
-                  item.id ? h('button', { type: 'button', className: 'fm-link', onClick: () => archive(item) }, '归档') : null,
+                  !fallback && item.id && item.status === 'active' ? h('button', { type: 'button', className: 'fm-link', onClick: () => archive(item) }, '归档') : null,
                 ),
               ),
             ),

@@ -93,7 +93,12 @@ test('OOPZ runtime uses one call, recovers audio and cancels pending joins', { t
       default: throw Error('Unexpected call '+target.pathname)
     }
   })
+  const saved = [], recalls = []
   apply({
+    get:name=>name==='foxyMemory' ? {
+      record:async entry=>saved.push(entry),
+      context:async input=>{recalls.push(input);return '上次约好去公园'},
+    } : null,
     route:(name, methods, fn)=>routes.set(name,fn),
     onDispose:fn=>{dispose=fn},
   })
@@ -108,7 +113,7 @@ test('OOPZ runtime uses one call, recovers audio and cancels pending joins', { t
   await api('settings',{deviceId:'d',personUid:'self',jwtToken:'fake-jwt',privateKey,
     llmApiKey:'fixture',llmBaseUrl:'http://127.0.0.1:7899',ttsProvider:'azure',azureKey:'fixture',
     sttProvider:'windows',speakerNames:'123=小明',muteUserIds:['321'],
-    voiceEnabled:true, voiceAreaId:'area',voiceChannelId:'channel',autoStartSidecar:false,enableMemory:false})
+    voiceEnabled:true, voiceAreaId:'area',voiceChannelId:'channel',autoStartSidecar:false,enableMemory:true,recallMemory:true})
   const started = await api('start',{})
   assert.ok(started.status.connected, started.error)
   const call = await api('call/start',{})
@@ -130,6 +135,8 @@ test('OOPZ runtime uses one call, recovers audio and cancels pending joins', { t
     packets.push({id:1,uid:'123',data,mime:'audio/wav'})
     await waitFor(()=>plays.length===1)
     assert.match(messages.at(-1).content,/小明/)
+    assert.equal(recalls[0].conversationId,'oopz:oopz_voice:area:channel')
+    assert.match(JSON.stringify(messages),/上次约好去公园/)
     speaking=['321','456']
     await delay(480)
     assert.equal(stops.length,0)
@@ -148,6 +155,11 @@ test('OOPZ runtime uses one call, recovers audio and cancels pending joins', { t
   const [a,b] = await Promise.all([api('call/end',{}),api('call/end',{})])
   assert.ok(a.ok && b.ok)
   assert.equal(leaves,1)
+  assert.equal(saved.length,1)
+  assert.equal(saved[0].platform,'oopz')
+  assert.equal(saved[0].sourceLabel,'OOPZ 语音')
+  assert.equal(saved[0].conversationId,'oopz:oopz_voice:area:channel')
+  assert.equal(saved[0].channelId,'channel')
   assert.equal((await api('status')).status.call,null)
   assert.equal((await api('status')).status.calls[0].turns,wav.status===0?4:1)
   hold = true
