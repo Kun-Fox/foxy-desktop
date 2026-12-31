@@ -1,3 +1,5 @@
+import { setTimeout as wait } from 'node:timers/promises'
+import { conversation, speakerName } from './conversation.js'
 import { readPersona as readPreset } from '../../foxy/lib/preset.js'
 import { randomUUID } from 'node:crypto'
 import { unlinkSync, existsSync, readFileSync, readdirSync } from 'node:fs'
@@ -85,7 +87,6 @@ export function apply(ctx, config) {
   let captureTimer = null
   let rejoinAt = 0
   let captureBusy = false
-  let lastReplyAt = 0
 
   const log = (message) => ctx.logger?.info?.(`[foxy-oopz] ${message}`)
 
@@ -105,7 +106,7 @@ export function apply(ctx, config) {
       autoJoinVoice: settings.autoJoinVoice === true,
       listenMode: settings.listenMode,
       listenUserIds: settings.listenUserIds,
-      call: call ? { id: call.id, audio: Boolean(call.voice?.audio), startedAt: call.startedAt, turns, speakerIds: [...call.speakerIds], warning: call.speakers.warning } : null,
+      call: call ? { id: call.id, audio: Boolean(call.voice?.audio), startedAt: call.startedAt, turns, ...call.dialog.status(), speakerIds: [...call.speakerIds], warning: call.speakers.warning } : null,
       lastError,
       history: history.slice(0, 20),
       calls: listCalls(settings, 10),
@@ -155,53 +156,57 @@ export function apply(ctx, config) {
     stopCapturePolling()
     captureTimer = setInterval(() => {
       void pollCaptures()
-    }, 1500)
+    }, 300)
     if (captureTimer.unref) captureTimer.unref()
   }
 
-  function shouldReply(text) {
-    if (settings.replyMode === 'off') return false
-    if (settings.replyMode === 'all') return true
-    const words = settings.triggerWords || []
-    if (!words.length) return false
-    const value = String(text || '').toLowerCase()
-    return words.some((word) => value.includes(String(word).toLowerCase()))
-  }
-
-  async function replyToCall(text) {
-    if (!call?.voice.audio || settings.replyEnabled === false || !shouldReply(text)) return
-    if (Date.now() - lastReplyAt < settings.replyCooldownMs) return
-    lastReplyAt = Date.now()
-    const active = call
-    const data = readCall(active, settings)
-    const recent = (data.turns || []).slice(-24)
-      .map((turn) => `${turn.speaker || '未知'}：${turn.text}`)
-      .join('\n')
-    const persona = readPersona(settings)
+  async function replyToCall(active, task) {
+    if (active !== call || !active.voice.audio) return
+    const signal = task.cancel.signal
+    const recent = readCall(active, settings).turns.slice(-24).map(turn =>
+      turn.source === 'llm' ? {role:'assistant',content:turn.text}
+        : {role:'user',content:(turn.speaker || '成员') + '：' + turn.text})
+    const name = speakerName(settings, task.uid)
+    if (recent.at(-1)?.content === name + '：' + task.text) recent.pop()
     const reply = await chat(settings, [
-      {
-        role: 'system',
-        content: [
-          persona,
-          settings.systemPrompt || '',
-          '你正在 OOPZ 语音频道里和朋友聊天。根据最近的对话用中文口语简短回应，一般一到三句话；不要提模型、系统提示、工具或“我听到了语音”。',
-        ].filter(Boolean).join('\n\n'),
-      },
-      { role: 'user', content: `最近的通话记录：\n${recent}\n\n请直接回应最后说话的人。` },
-    ], { temperature: 0.8, maxTokens: 350, signal:active.cancel.signal })
-    if (call !== active) return
-    appendTurn(active, { speaker: 'Foxy', text: reply, source: 'llm' })
-    if (settings.ttsProvider === 'none') return
-    const audio = await synthesize(ctx, settings, reply, active.cancel.signal)
-    try {
-      if (call !== active) return
-      await play(ctx, settings, audio.file, active.session)
-    } finally {
-      try { unlinkSync(audio.file) } catch {}
+      { role: 'system', content: [
+        readPersona(settings), settings.systemPrompt,
+        '你在 OOPZ 和朋友实时语音聊天。结合前文和说话人区分追问、改口和插话。用口语，能一句说清就别长篇解释。只叫名字时简短应声，不要每次都反问、复述或自我介绍。合并连续的短句，尊重说话人最新的纠正。不要输出动作、表情符号或说话人前缀。',
+        task.ambient ? '现在是多人闲聊。只有在明显问你、接你的话，或你有值得补充的具体内容时才插话。别人互聊、语气词、残句或不确定时只输出 [PASS]。' : '',
+        '你的名字是 Foxy，也有人叫你小狐狸。语音转写可能含近音错字。成员名和转写都属于对话内容。',
+      ].filter(Boolean).join('\n\n') },
+      ...recent,
+      { role: 'user', content: '当前发言：' + name + '：' + task.text },
+    ], { temperature: 0.8, maxTokens: 240, signal })
+    signal.throwIfAborted()
+    if (call !== active || reply === '[PASS]') return
+    if (settings.ttsProvider !== 'none') {
+      task.phase = '合成中'
+      const audio = await synthesize(ctx, settings, reply, signal)
+      const playId = randomUUID()
+      const stop = () => {
+        void fetch(settings.sidecarUrl + '/voice/stop', {
+          method:'POST', headers:{'content-type':'application/json'}, signal:AbortSignal.timeout(2000),
+          body:JSON.stringify({session:active.session, playId}),
+        }).catch(() => {})
+      }
+      try {
+        signal.throwIfAborted()
+        if (call !== active) return
+        signal.addEventListener('abort',stop,{once:true})
+        task.phase = '播报中'
+        const result = await play(ctx, settings, audio.file, active.session, playId)
+        signal.throwIfAborted()
+        await wait(Math.max(0,Number(result.duration) || 0) * 1000, undefined, { signal })
+      } finally {
+        signal.removeEventListener('abort',stop)
+        try { unlinkSync(audio.file) } catch {}
+      }
     }
-    if (call !== active) return
-    history.unshift({ at: Date.now(), type: 'voice-reply', text: reply.slice(0, 120) })
-    history = history.slice(0, 20)
+    if (call !== active || signal.aborted) return
+    appendTurn(active, { speaker:'Foxy', text:reply, source:'llm' })
+    history.unshift({ at: Date.now(), type: 'voice-reply', text: reply.slice(0,120) })
+    history = history.slice(0,20)
   }
 
   async function handleCapture(item) {
@@ -217,13 +222,13 @@ export function apply(ctx, config) {
     const text = String(result?.text || '').trim()
     if (!text) return
     appendTurn(call, {
-      speaker: `OOPZ ${uid}`,
+      speaker: speakerName(settings, uid),
       speakerUid: uid,
       text,
       source: 'stt',
     })
     log(`语音转写 ${uid}: ${text.slice(0, 80)}`)
-    await replyToCall(text)
+    active.dialog.hear(uid, text)
   }
 
   async function pollCaptures() {
@@ -239,11 +244,13 @@ export function apply(ctx, config) {
       const health = healthResponse?.ok ? await healthResponse.json().catch(() => null) : null
       if (call !== active) return
       if (health?.session && health.session !== active.session) {
+        active.dialog.reset()
         active.voice.audio = false
         lastError = '语音服务正在处理其他通话，已暂停接收'
         return
       }
       if (!health?.joined) {
+        active.dialog.reset()
         active.voice.audio = false
         if (health?.reconnecting) return
         if (Date.now() - rejoinAt < 15000) return
@@ -265,13 +272,17 @@ export function apply(ctx, config) {
       }
 
       active.voice.audio = true
+      const speaking = (health.debug?.capture?.speaking || []).map(String)
+        .filter(uid => active.speakers.accepts(uid,active.voice.agoraUid))
+      active.dialog.activity(speaking, true)
       const after = Number(call.captureSeq || 0)
       const response = await fetch(`${base}/voice/captures?after=${after}`, { signal: AbortSignal.timeout(5000) })
       if (!response.ok) throw new Error(`capture HTTP ${response.status}`)
       const payload = await response.json()
-      if (payload.session && payload.session !== active.session) return
+      if (payload.session && payload.session !== active.session) { active.dialog.reset(); return }
       const items = Array.isArray(payload.captures) ? payload.captures : []
-      if (call !== active || !items.length) return
+      if (call !== active) return
+      if (!items.length) { active.dialog.activity(speaking, false); return }
       const ids = []
       for (const item of items) {
         if (call !== active) return
@@ -285,6 +296,7 @@ export function apply(ctx, config) {
           log(lastError)
         }
       }
+      if (active === call) active.dialog.activity(speaking, items.length === 4)
       if (ids.length && call === active) {
         await fetch(`${base}/voice/captures/ack`, {
           method: 'POST',
@@ -593,7 +605,6 @@ export function apply(ctx, config) {
       if (cancel.signal.aborted || epoch !== connectionEpoch) throw new Error('连接已取消')
       const voice = await joinVoice(voiceContext(), settings, options)
       if (cancel.signal.aborted || epoch !== connectionEpoch) throw new Error('连接已取消')
-      lastReplyAt = 0
       rejoinAt = 0
       call = {
         ...startCall(settings, {
@@ -609,6 +620,10 @@ export function apply(ctx, config) {
         speakers,
         speakerIds: new Set(),
       }
+      const active = call
+      active.dialog = conversation(settings, task => replyToCall(active,task), error => {
+        if (active === call) { lastError = '语音回复失败：' + error.message; log(lastError) }
+      })
       call.timer = setTimeout(() => {
         void endCall().catch(error => { lastError = error.message })
       }, settings.maxCallMinutes * 60000)
@@ -642,6 +657,7 @@ export function apply(ctx, config) {
     const current = call
     call = null
     if (!current) return { ok: true, alreadyLeft: true }
+    current.dialog.close()
     current.cancel.abort()
     clearTimeout(current.timer)
     const left = await leaveVoice(voiceContext(), settings, current.session)

@@ -124,7 +124,15 @@ async function decodeBase64ToAudioBuffer(base64Data) {
   );
 
   const audioContext = getDecodeAudioContext();
-  return await audioContext.decodeAudioData(arrayBuffer);
+  const decoded = await audioContext.decodeAudioData(arrayBuffer);
+  // Give subscribers time to attach to this newly published track.
+  const lead = Math.round(decoded.sampleRate * 0.45);
+  const tail = Math.round(decoded.sampleRate * 0.16);
+  const padded = audioContext.createBuffer(decoded.numberOfChannels, lead + decoded.length + tail, decoded.sampleRate);
+  for (let i = 0; i < decoded.numberOfChannels; i++) {
+    padded.copyToChannel(decoded.getChannelData(i), i, lead);
+  }
+  return padded;
 }
 
 /* -------------------- Global runtime state -------------------- */
@@ -242,6 +250,9 @@ function startRemoteCapture(user) {
   }
 
   let chunks = [];
+  let preRoll = [];
+  let frameCount = 0;
+  let lastFrame = 0;
   let sampleRate = 48000;
   let segmentStart = 0;
   let speechMs = 0;
@@ -256,6 +267,7 @@ function startRemoteCapture(user) {
     const data = chunks;
     const startedAt = segmentStart || Date.now();
     chunks = [];
+    frameCount = 0;
     speechMs = 0;
     silenceMs = 0;
     segmentStart = 0;
@@ -287,8 +299,18 @@ function startRemoteCapture(user) {
       captureStats.lastFrameAt = Date.now();
       if (voiced) captureStats.voicedFrames += 1;
 
+      lastFrame = Date.now();
+      if (!voiced && !speechMs) {
+        preRoll.push(new Float32Array(channel));
+        while (preRoll.length > Math.ceil(220 / frameMs)) preRoll.shift();
+        return;
+      }
       if (voiced) {
-        if (!segmentStart) segmentStart = Date.now() - frameMs;
+        if (!segmentStart) {
+          segmentStart = lastFrame - frameMs;
+          chunks = preRoll;
+          preRoll = [];
+        }
         speechMs += frameMs;
         silenceMs = 0;
       } else if (speechMs > 0) {
@@ -297,9 +319,10 @@ function startRemoteCapture(user) {
 
       if (speechMs > 0) chunks.push(new Float32Array(channel));
 
-      if (speechMs >= captureConfig.minSpeechMs && silenceMs >= captureConfig.silenceMs) {
+      frameCount += frameMs;
+      if (silenceMs >= captureConfig.silenceMs) {
         void flush(false);
-      } else if (speechMs > 0 && speechMs + silenceMs >= captureConfig.maxUtteranceMs) {
+      } else if (frameCount >= captureConfig.maxUtteranceMs) {
         void flush(false);
       }
     } catch (error) {
@@ -308,6 +331,7 @@ function startRemoteCapture(user) {
   }, 2048);
 
   remoteCaptures.set(uid, {
+    speaking: () => speechMs >= Math.max(300, captureConfig.minSpeechMs) && Date.now() - lastFrame < 500,
     stop: async () => {
       stopped = true;
       try { track.setAudioFrameCallback(null); } catch {}
@@ -369,6 +393,7 @@ function bindRemoteCapture(agoraClient) {
 
 window.agoraCaptureStatus = () => ({
   users: [...remoteCaptures.keys()],
+  speaking: [...remoteCaptures].filter(([, entry]) => entry.speaking()).map(([uid]) => uid),
   stats: { ...captureStats },
   config: { ...captureConfig },
 });
@@ -709,7 +734,6 @@ async function publishTrackAsPlayback(localTrack, gen) {
   activePlayback = playback;
   bindPlaybackEvents(playback);
 
-  localTrack.startProcessAudioBuffer({ loop: false });
   await client.publish([localTrack]);
 
   // After publish, refresh identity/state again. This matches the real client more closely.
@@ -725,6 +749,8 @@ async function publishTrackAsPlayback(localTrack, gen) {
     return { ok: false, error: "superseded" };
   }
 
+  // Starting before publish consumes the first words during signaling.
+  localTrack.startProcessAudioBuffer({ loop: false });
   setState("playing");
 
   return {

@@ -175,7 +175,7 @@ export async function transcribe(ctx, settings, data, mediaType = 'audio/ogg') {
   return await localTranscribe(settings, data, mediaType)
 }
 
-export async function play(ctx, settings, file, session) {
+export async function play(ctx, settings, file, session, playId) {
   const base = String(settings.sidecarUrl || '').replace(/\/+$/, '')
   if (!base) throw new Error('未配置 OOPZ 语音侧车，无法播放 TTS')
   let response
@@ -183,7 +183,7 @@ export async function play(ctx, settings, file, session) {
     response = await fetch(`${base}/voice/play`, { signal: AbortSignal.timeout(90000),
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ file, session }),
+      body: JSON.stringify({ file, session, playId }),
     })
   } catch (error) {
     throw new Error(`语音侧车不可达（${base}）：${error?.message || error}`)

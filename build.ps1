@@ -64,7 +64,7 @@ start "" "%~dp0Foxy.exe" --disable-gpu %*
 Set-Content -Path (Join-Path $OutDir '启动 Foxy.bat') -Value $bat -Encoding ASCII
 
 $readme = @'
-Foxy 桌面版 1.2.1
+Foxy 桌面版 1.3.0
 
 双击 Foxy.exe，在侧栏「对话模型」填写 OpenAI 兼容接口、模型和 API Key。
 左侧导航可切换角色、记忆、B 站、微博、OOPZ 和游戏。各平台单独配置接口和登录信息。

@@ -183,6 +183,7 @@ async function enterRoom(body, attempt) {
 async function handlePlay(body) {
   if (!current || !page || page.isClosed()) throw new Error('No active call')
   const active = current
+  const playback = active.playback = { id: String(body.playId || '') }
   const file = String(body.file || '').trim()
   if (!file) throw new Error('file is required')
   const info = await stat(file)
@@ -190,7 +191,7 @@ async function handlePlay(body) {
   if (info.size > 32 * 1024 * 1024) throw new Error('audio file too large')
   if (!['.mp3','.wav','.ogg','.webm','.m4a'].includes(extname(file).toLowerCase())) throw new Error('Unsupported audio type')
   const data = await readFile(file)
-  if (current !== active) throw new Error('Call changed')
+  if (current !== active || active.playback !== playback) throw new Error('Playback cancelled')
   const mime = MIME[extname(file).toLowerCase()] || 'audio/mpeg'
   const result = await page.evaluate(async ({ base64, mime }) => {
     return await window.agoraPlayLocal(base64, mime)
@@ -213,7 +214,9 @@ async function handleLeave() {
   return { ok: true }
 }
 
-async function handleStop() {
+async function handleStop(body) {
+  if (body.playId && current?.playback?.id !== body.playId) return {ok:true, skipped:true}
+  if (current) current.playback = null
   if (page && !page.isClosed()) {
     try { await page.evaluate(() => window.agoraStopAudio()) } catch {}
   }
@@ -327,7 +330,7 @@ const server = createServer(async (req, res) => {
     if (url.pathname === '/voice/join') result = await handleJoin(body, res)
     else if (url.pathname === '/voice/play') result = await handlePlay(body)
     else if (url.pathname === '/voice/leave') result = await handleLeave()
-    else if (url.pathname === '/voice/stop') result = await handleStop()
+    else if (url.pathname === '/voice/stop') result = await handleStop(body)
     else if (url.pathname === '/voice/capture') result = handleCapture(body)
     else if (url.pathname === '/voice/captures/ack') result = handleCaptureAck(body)
     else return send(res, 404, { ok: false, error: 'not found' })

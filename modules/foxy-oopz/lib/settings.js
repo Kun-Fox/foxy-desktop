@@ -33,7 +33,11 @@ export const DEFAULTS = {
   sttModelDir: '',
   ffmpegPath: '',
   replyMode: 'trigger',
-  replyCooldownMs: 6000,
+  replyCooldownMs: 1500,
+  followupSeconds: 25,
+  fuzzyWake: true,
+  interruptible: true,
+  speakerNames: '',
   vadSilenceMs: 900,
   vadMinSpeechMs: 300,
   vadMaxUtteranceMs: 15000,
@@ -67,7 +71,7 @@ export const DEFAULTS = {
   systemPrompt: '',
 }
 
-const BOOLEAN_KEYS = new Set(['azureAutoEmotion', 'enabled', 'replyEnabled', 'voiceEnabled', 'voiceOnly', 'autoJoinVoice', 'autoStartSidecar', 'enableMemory', 'debug'])
+const BOOLEAN_KEYS = new Set(['fuzzyWake', 'interruptible', 'azureAutoEmotion', 'enabled', 'replyEnabled', 'voiceEnabled', 'voiceOnly', 'autoJoinVoice', 'autoStartSidecar', 'enableMemory', 'debug'])
 const NUMBER_KEYS = new Set(['maxCallMinutes', 'vadSilenceMs', 'vadMinSpeechMs', 'vadMaxUtteranceMs', 'vadThreshold'])
 const SECRET_KEYS = new Set(['jwtToken', 'privateKey', 'llmApiKey', 'azureKey'])
 
@@ -85,8 +89,10 @@ export function normalizeSettings(input = {}) {
       : String(next[key] || '').split(/[,，\s]+/).map((v) => v.trim()).filter(Boolean).slice(0, 100)
   }
   next.sttProvider = ['auto', 'windows', 'sensevoice', 'none'].includes(next.sttProvider) ? next.sttProvider : 'auto'
-  next.replyMode = ['off', 'trigger', 'all'].includes(next.replyMode) ? next.replyMode : 'trigger'
-  next.replyCooldownMs = Math.max(1000, Math.min(120000, Number(next.replyCooldownMs) || 6000))
+  next.replyMode = ['off', 'trigger', 'all', 'natural'].includes(next.replyMode) ? next.replyMode : 'trigger'
+  next.speakerNames = String(next.speakerNames || '').slice(0,4000)
+  next.followupSeconds = Math.max(0, Math.min(120, Math.floor(Number(next.followupSeconds) || 0)))
+  next.replyCooldownMs = Math.max(1000, Math.min(120000, Number(next.replyCooldownMs) || DEFAULTS.replyCooldownMs))
   next.vadSilenceMs = Math.max(300, Math.min(5000, Number(next.vadSilenceMs) || 900))
   next.vadMinSpeechMs = Math.max(150, Math.min(3000, Number(next.vadMinSpeechMs) || 300))
   next.vadMaxUtteranceMs = Math.max(3000, Math.min(60000, Number(next.vadMaxUtteranceMs) || 15000))

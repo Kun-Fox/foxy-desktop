@@ -26,6 +26,17 @@ test('OOPZ runtime uses one call, recovers audio and cancels pending joins', { t
   let leaves = 0
   let session = ''
   let hold = false
+  let speaking = []
+  const packets = []
+  const plays = []
+  const stops = []
+  let messages = []
+  let transcript = ''
+  t.mock.method(require('../host/speech.js'),'recognizeWindows',async()=>({text:transcript}))
+  const waitFor = async predicate=>{
+    for(let i=0;i<100;i++){ if(predicate())return; await delay(40) }
+    assert.fail('timed out waiting for voice activity')
+  }
   const entered = Promise.withResolvers()
   t.mock.method(OopzBot.prototype,'start',async function () {
     this.ws = {isConnected:true}
@@ -40,10 +51,15 @@ test('OOPZ runtime uses one call, recovers audio and cancels pending joins', { t
   t.mock.method(OopzBot.prototype,'close',async function () { this.ws.isConnected = false })
   t.mock.method(globalThis,'fetch', async (url, options={}) => {
     const target = new URL(url)
+    if (target.hostname === 'eastasia.tts.speech.microsoft.com') {
+      const data = Buffer.alloc(100)
+      data.write('RIFF'); data.write('WAVE',8)
+      return new Response(data)
+    }
     assert.equal(target.origin,'http://127.0.0.1:7899')
     const body = JSON.parse(options.body || '{}')
     switch (target.pathname) {
-      case '/health': return Response.json({service:'foxy-oopz-sidecar',joined:online,session})
+      case '/health': return Response.json({service:'foxy-oopz-sidecar',joined:online,session,debug:{capture:{speaking}}})
       case '/voice/join': {
         joins++
         assert.equal(body.token,'fake-rtc')
@@ -61,7 +77,19 @@ test('OOPZ runtime uses one call, recovers audio and cancels pending joins', { t
         leaves++
         session = ''
         return Response.json({ok:true})
-      case '/voice/captures': return Response.json({session,captures:[]})
+      case '/voice/captures': return Response.json({session,captures:packets.splice(0)})
+      case '/voice/captures/ack': return Response.json({ok:true})
+      case '/chat/completions':
+        messages = body.messages
+        return Response.json({choices:[{message:{content:'回答'+(plays.length+1)}}]})
+      case '/voice/play':
+        assert.equal(body.session,session)
+        assert.ok(body.playId && fs.existsSync(body.file))
+        plays.push(body.playId)
+        return Response.json({ok:true,duration:plays.length===1?15:0.02})
+      case '/voice/stop':
+        stops.push(body.playId)
+        return Response.json({ok:true})
       default: throw Error('Unexpected call '+target.pathname)
     }
   })
@@ -78,6 +106,8 @@ test('OOPZ runtime uses one call, recovers audio and cancels pending joins', { t
     modulusLength:2048, privateKeyEncoding:{type:'pkcs8',format:'pem'},
   })
   await api('settings',{deviceId:'d',personUid:'self',jwtToken:'fake-jwt',privateKey,
+    llmApiKey:'fixture',llmBaseUrl:'http://127.0.0.1:7899',ttsProvider:'azure',azureKey:'fixture',
+    sttProvider:'windows',speakerNames:'123=小明',muteUserIds:['321'],
     voiceEnabled:true, voiceAreaId:'area',voiceChannelId:'channel',autoStartSidecar:false,enableMemory:false})
   const started = await api('start',{})
   assert.ok(started.status.connected, started.error)
@@ -93,11 +123,33 @@ test('OOPZ runtime uses one call, recovers audio and cancels pending joins', { t
   for(let n=0;n<100&&joins<2;n++) await delay(40)
   assert.equal(joins,2)
   assert.equal(session,first)
+  const wav = require('node:child_process').spawnSync('ffmpeg',['-loglevel','error','-f','lavfi','-i','anullsrc=r=16000:cl=mono','-t','0.5','-f','wav','pipe:1'],{windowsHide:true})
+  if (wav.status===0) {
+    const data = wav.stdout.toString('base64')
+    transcript='福克西，明天呢'
+    packets.push({id:1,uid:'123',data,mime:'audio/wav'})
+    await waitFor(()=>plays.length===1)
+    assert.match(messages.at(-1).content,/小明/)
+    speaking=['321','456']
+    await delay(480)
+    assert.equal(stops.length,0)
+    speaking=['123']
+    await waitFor(()=>stops.length>0)
+    assert.deepEqual(stops,plays)
+    speaking=[]
+    transcript='换个问题'
+    packets.push({id:2,uid:'123',data,mime:'audio/wav'})
+    await waitFor(()=>plays.length===2)
+    await delay(120)
+    const dialog=(await api('status')).status.call.turns
+    assert.equal(dialog.at(-1).text,'回答2')
+    assert.ok(!dialog.some(entry=>entry.text==='回答1'))
+  }
   const [a,b] = await Promise.all([api('call/end',{}),api('call/end',{})])
   assert.ok(a.ok && b.ok)
   assert.equal(leaves,1)
   assert.equal((await api('status')).status.call,null)
-  assert.equal((await api('status')).status.calls[0].turns,1)
+  assert.equal((await api('status')).status.calls[0].turns,wav.status===0?4:1)
   hold = true
   const entry = api('call/start',{})
   await entered.promise
