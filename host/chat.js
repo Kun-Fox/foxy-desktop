@@ -10,7 +10,11 @@ function readJson(file, fallback) {
 }
 function writeJson(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(file, JSON.stringify(value, null, 2), 'utf8')
+  const tmp = file + '.' + randomUUID() + '.tmp'
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(value, null, 2), 'utf8')
+    fs.renameSync(tmp, file)
+  } finally { fs.rmSync(tmp, { force: true }) }
 }
 class HttpError extends Error {
   constructor(status, message) {
@@ -22,19 +26,31 @@ class HttpError extends Error {
 function createChatService({ ctx, dataDir, appDir, log }) {
   const stateDir = path.join(dataDir, 'foxy-desktop')
   fs.mkdirSync(stateDir, { recursive: true })
-  const historyFile = path.join(stateDir, 'chat-history.json')
+  // Leave the original history in place. Other conversations have independent files.
+  const indexFile = path.join(stateDir, 'chat-sessions.json')
+  const index = readJson(indexFile, {})
+  const sessions = Array.isArray(index.sessions)
+    ? index.sessions.filter(item => /^desktop-[a-f0-9-]{36}$/.test(item?.id)) : []
+  sessions.unshift({ id: 'default', title: '默认对话' })
+  let active = sessions.find(item => item.id === index.active) || sessions[0]
+  const historyFile = () => active.id === 'default' ? path.join(stateDir, 'chat-history.json')
+    : path.join(stateDir, 'sessions', active.id + '.json')
   const settingsFile = path.join(stateDir, 'settings.json')
   const foxySettingsFile = path.join(dataDir, 'foxy', 'settings.json')
-  let history = readJson(historyFile, [])
+  let history = readJson(historyFile(), [])
   if (!Array.isArray(history)) history = []
-  const sessionId = 'desktop-' + randomUUID()
+  let sessionId = active.id === 'default' ? 'desktop-' + randomUUID() : active.id
   let personaModule = null
-  let queue = Promise.resolve()
+  let controller = null
   let busy = false
 
   function readFoxySettings() { return readJson(foxySettingsFile, {}) }
   function readChatSettings() { return readJson(settingsFile, {}) }
   function readPluginSettings(name) { return readJson(path.join(dataDir, name, 'settings.json'), {}) }
+
+  function endpoint(url) {
+    return url.replace(/\/+$/, '').replace(/\/chat\/completions$/, '')
+  }
 
   function resolveLlmSettings() {
     const own = readChatSettings()
@@ -45,15 +61,18 @@ function createChatService({ ctx, dataDir, appDir, log }) {
       result.apiKey = own.apiKey.trim()
       result.apiKeyFrom = 'chat'
     }
-    if (!result.baseUrl || !result.model || !result.apiKey) {
-      for (const name of ['foxy-bili', 'foxy-weibo', 'foxy-oopz', 'foxy-game']) {
+    // Never mix credentials and endpoints from different modules.
+    if (!result.apiKey) {
+      for (const name of ['foxy-bili', 'foxy-weibo', 'foxy-oopz']) {
         const plugin = readPluginSettings(name)
-        if (!result.baseUrl && typeof plugin.llmBaseUrl === 'string' && plugin.llmBaseUrl.trim()) result.baseUrl = plugin.llmBaseUrl.trim()
-        if (!result.model && typeof plugin.llmModel === 'string' && plugin.llmModel.trim()) result.model = plugin.llmModel.trim()
-        if (!result.apiKey && typeof plugin.llmApiKey === 'string' && plugin.llmApiKey.trim()) {
-          result.apiKey = plugin.llmApiKey.trim()
-          result.apiKeyFrom = name
-        }
+        const url = String(plugin.llmBaseUrl || '').trim() || 'https://api.deepseek.com'
+        if (typeof plugin.llmApiKey !== 'string' || !plugin.llmApiKey.trim()) continue
+        if (result.baseUrl && endpoint(result.baseUrl) !== endpoint(url)) continue
+        result.baseUrl ||= url
+        result.model ||= String(plugin.llmModel || '').trim()
+        result.apiKey = plugin.llmApiKey.trim()
+        result.apiKeyFrom = name
+        break
       }
     }
     if (!result.baseUrl) result.baseUrl = 'https://api.deepseek.com'
@@ -72,15 +91,51 @@ function createChatService({ ctx, dataDir, appDir, log }) {
   }
 
   function persistHistory() {
-    writeJson(historyFile, history.slice(-200))
+    history = history.slice(-200)
+    writeJson(historyFile(), history)
+    if (active.id !== 'default' && (!active.named || !history.length)) {
+      active.title = history[0]?.content?.slice(0, 28) || '新对话'
+      active.named = Boolean(history.length)
+      saveIndex()
+    }
+  }
+
+  function saveIndex() {
+    writeJson(indexFile, { active: active.id, sessions: sessions.slice(1) })
+  }
+
+  function selectSession(id, create) {
+    if (busy) throw new HttpError(409, '请等待本轮对话完成')
+    let next = sessions.find(item => item.id === id)
+    if (create) {
+      if (!history.length && active.id !== 'default') return snapshot()
+      next = { id: 'desktop-' + randomUUID(), title: '新对话' }
+      sessions.splice(1, 0, next)
+    }
+    if (!next) throw new HttpError(404, '找不到该对话')
+    active = next
+    sessionId = active.id === 'default' ? 'desktop-' + randomUUID() : active.id
+    const messages = readJson(historyFile(), [])
+    history = Array.isArray(messages) ? messages : []
+    saveIndex()
+    return snapshot()
+  }
+
+  function snapshot() {
+    return {
+      ok: true, messages: history.slice(-80), settings: publicSettings(), busy,
+      sessions, activeId: active.id, presetId: String(readFoxySettings().presetId || 'foxy3'),
+    }
   }
 
   async function loadPersona(presetId, presetPath) {
     if (!personaModule) {
-      personaModule = await import(pathToFileURL(path.join(appDir, 'plugins', 'dsh-foxy', 'lib', 'preset.js')).href)
+      personaModule = await import(pathToFileURL(path.join(appDir, 'modules', 'foxy', 'lib', 'preset.js')).href)
     }
     try {
-      const persona = personaModule.readPersona({ presetId, presetPath: presetPath || '' })
+      const dir = process.env.FOXY_PRESETS_DIR || path.join(dataDir, 'foxy', 'presets')
+      const selected = ['yml', 'yaml'].map(ext => path.join(dir, presetId + '.' + ext)).find(file => fs.existsSync(file))
+      const persona = personaModule.readPersona({ presetId, presetPath: presetPath || process.env.FOXY_PRESET_PATH || selected })
       return persona && typeof persona.text === 'string' ? persona.text.trim() : ''
     } catch (error) {
       log('[chat] persona load failed: ' + (error && error.message || error))
@@ -88,27 +143,20 @@ function createChatService({ ctx, dataDir, appDir, log }) {
     }
   }
 
-  function memoryProviders() {
-    const list = []
+  async function memoryProviders() {
     const active = ctx.get('foxyMemory')
-    if (active) list.push(active)
-    const foxy = ctx.get('foxy')
-    if (foxy && typeof foxy.getMemoryProvider === 'function') {
-      try {
-        const local = foxy.getMemoryProvider('local')
-        if (local && local !== active) list.push(local)
-      } catch {}
-    }
-    return list
+    if (active) return [active]
+    const local = await ctx.get('foxy')?.getMemoryProvider?.('local')
+    return local ? [local] : []
   }
 
   async function readMemoryContext(presetId, limit) {
-    for (const provider of memoryProviders()) {
+    for (const provider of await memoryProviders()) {
       if (!provider || typeof provider.context !== 'function') continue
       try {
         const text = await Promise.race([
           Promise.resolve(provider.context({ presetId, limit })),
-          new Promise((resolve) => setTimeout(() => resolve(''), 3500)),
+          new Promise((resolve) => setTimeout(() => resolve(''), 3500).unref()),
         ])
         if (typeof text === 'string' && text.trim()) return text.trim()
       } catch (error) {
@@ -124,15 +172,15 @@ function createChatService({ ctx, dataDir, appDir, log }) {
       text,
       presetId,
       sessionId,
-      platform: 'dsh',
-      sourceLabel: 'DSH',
+      platform: 'desktop',
+      sourceLabel: 'Foxy 桌面版',
     }
-    for (const provider of memoryProviders()) {
+    for (const provider of await memoryProviders()) {
       if (!provider || typeof provider.record !== 'function') continue
       try {
         await Promise.race([
           Promise.resolve(provider.record(input)),
-          new Promise((resolve) => setTimeout(resolve, 2500)),
+          new Promise((resolve) => setTimeout(resolve, 2500).unref()),
         ])
       } catch (error) {
         log('[chat] memory record failed: ' + (error && error.message || error))
@@ -155,7 +203,7 @@ function createChatService({ ctx, dataDir, appDir, log }) {
   async function callModel(messages) {
     const settings = resolveLlmSettings()
     if (!settings.apiKey) {
-      throw new HttpError(400, '还没有配置模型 API Key。点击右上角「模型设置」填入，或在 B站/微博插件的设置里配置过 llmApiKey。')
+      throw new HttpError(400, '还没有配置模型 API Key。请在侧栏「对话模型」设置，或复用同一接口下的 B 站、微博、OOPZ 密钥。')
     }
     const base = settings.baseUrl.replace(/\/+$/, '')
     const url = /\/chat\/completions$/.test(base) ? base : base + '/chat/completions'
@@ -168,7 +216,7 @@ function createChatService({ ctx, dataDir, appDir, log }) {
           authorization: 'Bearer ' + settings.apiKey,
         },
         body: JSON.stringify({ model: settings.model, messages, stream: false }),
-        signal: AbortSignal.timeout(180000),
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(180000)]),
       })
     } catch (error) {
       throw new HttpError(502, '模型接口请求失败：' + (error && error.message || error))
@@ -183,44 +231,57 @@ function createChatService({ ctx, dataDir, appDir, log }) {
     return content.trim()
   }
 
-  function send(rawText) {
+  async function send(rawText) {
     const text = String(rawText ?? '').trim()
     if (!text) throw new HttpError(400, '消息不能为空')
-    const run = async () => {
-      busy = true
-      try {
-        history.push({ role: 'user', content: text, at: Date.now() })
-        persistHistory()
-        const foxySettings = readFoxySettings()
-        const presetId = String(foxySettings.presetId || 'foxy3')
-        await recordMemory('user', text, presetId)
-        const systemPrompt = await loadSystemPrompt()
-        const contextMessages = [
-          { role: 'system', content: systemPrompt },
-          ...history.slice(-40).map((message) => ({ role: message.role, content: message.content })),
-        ]
-        const reply = await callModel(contextMessages)
-        history.push({ role: 'assistant', content: reply, at: Date.now() })
-        persistHistory()
-        await recordMemory('assistant', reply, presetId)
-        return { ok: true, messages: history.slice(-80), settings: publicSettings() }
-      } finally {
-        busy = false
-      }
+    if (busy) throw new HttpError(409, '上一条消息仍在生成')
+    busy = true
+    controller = new AbortController()
+    try {
+      const user = { role: 'user', content: text, at: Date.now() }
+      const foxySettings = readFoxySettings()
+      const presetId = String(foxySettings.presetId || 'foxy3')
+      const systemPrompt = await loadSystemPrompt()
+      const contextMessages = [
+        { role: 'system', content: systemPrompt },
+        ...[...history, user].slice(-40).map((message) => ({ role: message.role, content: message.content })),
+      ]
+      const reply = await callModel(contextMessages)
+      controller.signal.throwIfAborted()
+      controller = null
+      history.push(user, { role: 'assistant', content: reply, at: Date.now() })
+      persistHistory()
+      await recordMemory('user', text, presetId)
+      await recordMemory('assistant', reply, presetId)
+    } catch (error) {
+      if (controller?.signal.aborted) throw new HttpError(409, '已停止生成，消息已放回输入框')
+      throw error
+    } finally {
+      controller = null
+      busy = false
     }
-    const job = queue.then(run, run)
-    queue = job.catch(() => {})
-    return job
+    return snapshot()
   }
 
   function clearHistory() {
+    if (busy) throw new HttpError(409, '请等待本轮对话完成')
     history = []
     persistHistory()
-    return { ok: true, messages: [] }
+    return snapshot()
   }
 
   function saveSettings(payload) {
     const next = readChatSettings()
+    if (typeof payload?.baseUrl === 'string' && payload.baseUrl.trim()) {
+      const base = payload.baseUrl.trim()
+      if (!URL.canParse(base) || !['http:', 'https:'].includes(new URL(base).protocol)) {
+        throw new HttpError(400, '请填写有效的 HTTP 或 HTTPS 接口地址')
+      }
+      if (next.apiKey && !String(payload.apiKey || '').trim() &&
+          endpoint(base) !== endpoint(resolveLlmSettings().baseUrl)) {
+        throw new HttpError(400, '更换接口地址时请重新填写 API Key')
+      }
+    }
     if (payload && typeof payload.baseUrl === 'string' && payload.baseUrl.trim()) next.baseUrl = payload.baseUrl.trim()
     if (payload && typeof payload.model === 'string' && payload.model.trim()) next.model = payload.model.trim()
     if (payload && typeof payload.apiKey === 'string' && payload.apiKey.trim()) next.apiKey = payload.apiKey.trim()
@@ -231,16 +292,14 @@ function createChatService({ ctx, dataDir, appDir, log }) {
   async function handle(method, pathname, body) {
     try {
       if (method === 'GET' && pathname === '/api/foxy-desktop/chat/state') {
-        return {
-          status: 200,
-          payload: {
-            ok: true,
-            messages: history.slice(-80),
-            settings: publicSettings(),
-            busy,
-            presetId: String(readFoxySettings().presetId || 'foxy3'),
-          },
-        }
+        return { status: 200, payload: snapshot() }
+      }
+      if (method === 'POST' && pathname === '/api/foxy-desktop/chat/session') {
+        return { status: 200, payload: selectSession(body?.id, body?.create === true) }
+      }
+      if (method === 'POST' && pathname === '/api/foxy-desktop/chat/cancel') {
+        controller?.abort()
+        return { status: 200, payload: { ok: true } }
       }
       if (method === 'GET' && pathname === '/api/foxy-desktop/chat/settings') {
         return { status: 200, payload: { ok: true, settings: publicSettings() } }
@@ -266,7 +325,7 @@ function createChatService({ ctx, dataDir, appDir, log }) {
     }
   }
 
-  return { handle, publicSettings }
+  return { handle, publicSettings, cancel: () => controller?.abort() }
 }
 
 module.exports = { createChatService }

@@ -1,36 +1,40 @@
-# Foxy 独立桌面版（源码）
+# Foxy 桌面版
 
-不用 DeepSeek Harness（DSH）运行时，把原来的六个 DSH 侧 Foxy 插件（`dsh-foxy`、`dsh-foxy-memory`、`dsh-foxy-bili`、`dsh-foxy-weibo`、`dsh-foxy-game`、`dsh-foxy-oopz`）当作普通 Node 模块加载，加上一层自写的极简 Cordis 风格上下文与 HTTP 路由，再套 Electron 壳。
+Foxy 是面向 Windows 的独立桌面应用，内置对话、人设、记忆、B 站、微博、游戏和 OOPZ 功能。对话和各平台的模型请求使用 OpenAI 兼容的 Chat Completions 接口。
 
-成品安装包和更新包在 [Kun-Fox/dsh-foxy](https://github.com/Kun-Fox/dsh-foxy/releases) 的 Release 里；这里只归档源文件。其他杂项小工具（修图 WebUI、Live2D 拆层与预览、语音试听等）在 [Kun-Fox/foxy-toolbox](https://github.com/Kun-Fox/foxy-toolbox)。
+## 使用
 
-## 目录
+1. 把完整压缩包解压到可写目录，双击 Foxy.exe。遇到显卡兼容问题可用「启动 Foxy.bat」。
+2. 在侧栏「对话模型」填写接口地址、模型名和 API Key。地址可以是服务根地址、含 /v1 的地址，或完整的 /chat/completions 地址。优先使用此处的密钥。未填写时，按 B 站、微博、OOPZ 的顺序查找与接口匹配的配置。切换已保存密钥的接口时需要重新输入密钥。
+3. 在「角色设置」选择角色，或把 .yml / .yaml 文件放入 data/home/foxy/presets 后刷新。支持 persona 或 system 文本块。保存后下一条消息生效。默认使用内置 foxy3。
+4. 默认逐条记录到本地 JSONL。清空对话只清除聊天历史。需要共享记忆时配置 Koishi LivingMemory 桥并重启，保持桥可用以便同步和写入。桥离线时未提交的批次不会跨重启保留。
+5. B 站、微博、OOPZ 和游戏在各自的面板配置模型与账号。游戏画面分析需要支持图片输入和 JSON 输出的模型。启用自动运行、评论或游戏操作前请核对账号、目标窗口与授权范围。
 
-- `main.js`：Electron 主进程。数据目录默认放在 exe 同级的 `data/`（`electron/` 存放浏览器用户数据、`home/` 是 DSH_HOME 等价目录、`logs/` 放日志），首次启动从 `~/.dsh` 拷贝 `foxy*` 设置与记忆；启动自写宿主，等端口就绪后打开窗口。支持 `--no-sandbox --disable-gpu` 启动参数。
-- `host/context.js`：极简 Cordis 风格上下文（`ctx.logger`、`ctx.get/set/provide`、`ctx.inject`、`ctx.plugin`、`ctx.effect`、`ctx.on`、`ctx.emit`）。
-- `host/server.js`：宿主入口。加载六个插件的 `apply()`，提供 `connection.fetch.register` 路由表与静态页面。
-- `host/chat.js`：自写的对话页后端（系统提示读取 Foxy 人设 preset、注入记忆上下文、调用 OpenAI 兼容 `/chat/completions`、写回历史）。
-- `host/import.js`：首次启动时把 `~/.dsh` 下 `foxy`、`foxy-bili`、`foxy-weibo`、`foxy-game`、`foxy-oopz` 复制到本应用数据目录。
-- `web/`：顶栏（对话/控制台）+ 对话页 + 控制台页（加载各插件的 `lib/client.js` 网页，提供 `window.__FOXY_CONSOLE__` 与 `window.__ModuleLoader__` 两个兼容层）。`vendor/` 里是 React 18.3.1 UMD 副本。
-- `build.ps1`：打包脚本。需要工作区里有 `dsh-foxy*` 六个插件仓库和 Electron 模板目录 `.standalone-build/el-fresh`；默认把结果输出到 `.foxy-app/dist/Foxy`。脚本里的旧图标路径也按原来的机器环境写死，缺了会跳过。
+## 登录与陪伴
 
-## 构建（原开发机）
+- B 站和微博在启动时及之后约每 10 分钟读取一次账号状态，无需读取动态或博文。未保存凭据时不访问平台。请求失败时显示「暂时无法确认」，约 1 分钟后重试。登录状态仅代表检测接口当时的结果，评论、回复等操作仍可能受平台限制。可在账号页重新检测或重新扫码。
+- OOPZ 先连接账号，再选择分区和语音频道，保存后开始通话。进入频道与建立音频连接分别显示。名单支持 OOPZ 账号 ID 和语音数字 ID。部分账号无法映射时可从本次通话中查看语音数字 ID。静音或拒绝名单无法匹配时会暂停转写。通话默认上限为 60 分钟。退出账号保留模型密钥、成员名单和本地通话记录。语音回复使用所选角色与本次通话，不会读取桌面对话。启用记忆时，正常结束通话会尝试用模型整理摘要。
+- 进入游戏页扫描并选择目标窗口，保存后可用「截一张」检查。首次升级或目标进程变化后请重新选择窗口。启用陪伴后可开始持续观察，建议先验证只读模式。截图裁剪以窗口内容区左上角为原点。屏幕区域模式要求目标位于前台，请避免遮挡。单次观察和屏幕陪伴不会按键或点击。要让模型执行动作，需要同时启用游戏、允许自动操作并选择输入模式，再启动循环。按 F12 或点击停止可结束循环，已发出的操作无法撤回。连续三轮失败会自动停止。
+- 在 OOPZ 的「识别与合成」或游戏的「语音与悬浮字幕」里，保存后可检查本地语音环境。SenseVoice 的模型目录需要包含 model.int8.onnx 和 tokens.txt，默认路径为 data/home/speech-to-text/sensevoice/models/sensevoice-onnx。检查不录音，也不会进入频道。文件存在并不保证模型兼容。
+- 对话支持新建、切换、停止生成和复制消息。原有历史保留在默认对话。不同会话各自保留最近 200 条消息，界面显示最近 80 条，发送时最多取 40 条上下文。相同角色的长期记忆仍然共享。清空当前对话不会删除长期记忆。
+
+## 数据和升级
+
+默认在程序旁的 data 目录保存设置、聊天记录、记忆、浏览器数据和日志。可用 FOXY_DATA_DIR 指定其他数据目录。程序不自动导入外部配置。密钥与登录信息可能以明文保存在本机，请勿分享 data 目录或含数据的安装包。
+
+升级时先退出旧版，备份整个 data 目录。将新版本解压到新位置，按需复制旧桌面版的 data 目录到新位置。旧配置中启用的自动任务可能随程序启动，请勿让两个实例同时使用同一份数据。没有旧数据时可直接使用。
+
+## 开发与构建
+
+使用 Node.js 24、PowerShell 7、Windows 自带的 robocopy 和完整的 Windows x64 Electron 运行时。六个模块源码在 modules 下，各自保留许可证。运行以下命令安装依赖、测试和构建。
 
 ```powershell
-.\build.ps1
+npm ci --prefix modules/foxy-bili --ignore-scripts
+npm ci --prefix modules/foxy-oopz --ignore-scripts
+npm test
+./build.ps1 -Template 'D:\electron\dist' -OutDir '.\out\Foxy' -ZipPath '.\out\Foxy.zip'
 ```
 
-需要：
+已验证 Electron 44.11.5。模板需包含 electron.exe、locales、resources 和配套文件，默认使用 node_modules/electron/dist。可选参数 -IconDir 指定 icon.png 和 icon.ico 所在目录。输出目录及压缩包必须使用新路径，构建不会删除旧目录。更新内置模块后重新测试、构建。
 
-1. 同级的六个插件目录（默认在脚本上一级父目录下），或先改 `build.ps1` 里的 `$ws`。
-2. Electron 44.x 的模板目录（仅含 `electron.exe` 与 `resources/`，即 `el-fresh`）。
-3. 可选：旧版本图标 `icon.png` / `icon.ico`。
-
-打出来的目录直接是 `Foxy.exe` + `resources/app/`，无需联网下载任何东西（`Foxy.exe --no-sandbox --disable-gpu`）。
-
-## 说明与限制
-
-- 这份源码是 2026-12-17 那版，之后插件各自继续更新；`build.ps1` 在构建时会从工作区插件仓库同步最新文件。
-- Foxy 的「工具权限 / 运行时上下文」这类依赖 DSH 原生会话能力的开关，在这个独立版里不会生效（没有 DSH agent），对话页仅提供人设 + 记忆上下文 + 直接 Chat Completions。
-- 网页控制台里有些按钮依赖 DSH 原生能力（例如调用 DSH 工具的调用方式），在独立版中会回退到插件自己的直连 API 分支；图片/语音等能力沿用各插件配置。
-- 首次启动会把 `~/.dsh` 的设置拷进来，之后本应用只读写自己的 `data/home/`；不会改原来的 `~/.dsh`。
+测试使用临时数据和本机模拟服务。真实平台登录、发布、语音通话与游戏控制需要单独验证。OOPZ 语音侧车需要 Edge，Windows 语音合成使用 SAPI，也可配置 Edge TTS 或 GPT-SoVITS。语音输入需 FFmpeg。新配置默认自动选择离线识别引擎，有模型文件时使用 Python、sherpa-onnx 和 SenseVoice，否则使用 Windows 简体中文语音包。升级前选定的识别引擎会保留，可以手动切换到自动选择。模型目录可在相应面板指定。

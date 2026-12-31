@@ -3,7 +3,6 @@
 const { app, BrowserWindow, Menu, dialog, shell } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
-const { importDshData } = require('./host/import')
 const { startHost } = require('./host/server')
 
 const appDir = __dirname
@@ -128,7 +127,6 @@ async function runSmoke(win) {
 
 async function start() {
   createMenu()
-  await importDshData({ homeDir, log })
   host = await startHost({ appDir, dataDir: homeDir, log })
   log('host ready at ' + host.url)
 
@@ -146,6 +144,24 @@ async function start() {
       nodeIntegration: false,
       sandbox: true,
     },
+  })
+  function openWeb(url) {
+    try {
+      const target = new URL(url)
+      if (!['https:', 'http:'].includes(target.protocol) || target.username || target.password) return
+      if (!['github.com','oopz.cn','bilibili.com','b23.tv','weibo.com','weibo.cn'].some(domain =>
+        target.hostname === domain || target.hostname.endsWith('.' + domain))) return
+      void shell.openExternal(target.href).catch(() => log('打开外部链接失败'))
+    } catch {}
+  }
+  mainWindow.webContents.setWindowOpenHandler(({url}) => {
+    openWeb(url)
+    return { action:'deny' }
+  })
+  mainWindow.webContents.on('will-navigate', (event,url) => {
+    if (url === host?.url) return
+    event.preventDefault()
+    openWeb(url)
   })
   mainWindow.once('ready-to-show', () => mainWindow.show())
   mainWindow.on('closed', () => { mainWindow = null })

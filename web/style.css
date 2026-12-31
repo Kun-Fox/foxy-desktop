@@ -20,7 +20,7 @@
   --dsw-alias-label-success: #7bd88f;
   --dsw-alias-brand-primary: #cd7f6b;
   --dsw-alias-bg-hover: rgba(255, 255, 255, 0.06);
-  --dsh-font-family-content: system-ui, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  --foxy-font-family-content: system-ui, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
 }
 
 * { box-sizing: border-box; }
@@ -36,59 +36,6 @@ html, body {
 
 button, input, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
-
-#app {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-}
-
-.topbar {
-  height: 56px;
-  flex: 0 0 56px;
-  display: flex;
-  align-items: center;
-  gap: 24px;
-  padding: 0 20px;
-  background: #16171a;
-  border-bottom: 1px solid var(--border);
-}
-
-.brand { display: flex; align-items: center; gap: 10px; min-width: 190px; }
-.brand-mark {
-  width: 30px;
-  height: 30px;
-  display: grid;
-  place-items: center;
-  border-radius: 9px;
-  background: linear-gradient(150deg, #e09580, #b96b58);
-  color: #1a1310;
-  font-weight: 800;
-  font-size: 16px;
-}
-.brand-name { font-weight: 700; font-size: 15px; line-height: 1.2; }
-.brand-sub { font-size: 11px; color: var(--muted); line-height: 1.2; }
-
-.topnav { display: flex; gap: 4px; align-self: stretch; align-items: center; }
-.topnav-tab {
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  padding: 7px 14px;
-  border-radius: 8px;
-}
-.topnav-tab:hover { background: rgba(255,255,255,0.05); color: var(--text); }
-.topnav-tab.is-active { background: #25282e; color: var(--text); font-weight: 600; }
-
-.topbar-right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
-.model-badge {
-  font-size: 12px;
-  color: var(--muted);
-  max-width: 260px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
 .ghost-btn {
   border: 1px solid var(--border);
@@ -260,3 +207,124 @@ button { cursor: pointer; }
   border-radius: 10px;
   color: #ffb1a4;
 }
+
+.foxy-console-pane > :is(.fb-page, .fw-page, .fo-page) { margin-inline: auto; }
+
+html { color-scheme: dark; scrollbar-color: #414550 transparent; scrollbar-width: thin; }
+:root {
+  --bg: #141519;
+  --panel: #1c1e24;
+  --border: #34363f;
+  --accent: #ff9a6c;
+  --dsw-alias-bg-base: var(--bg);
+  --dsw-alias-bg-layer-1: var(--panel);
+  --dsw-alias-bg-layer-2: #15171c;
+  --dsw-alias-bg-layer-3: #32343d;
+  --dsw-alias-label-tertiary: #9ba1b0;
+  --dsw-alias-brand-primary: var(--accent);
+}
+#app { display: grid; grid-template-columns: 214px minmax(0,1fr); grid-template-rows: minmax(0,1fr); height: 100%; }
+.sidebar { display:flex; flex-direction:column; overflow:auto; background:#101115; border-right:1px solid #292b33; padding:22px 14px 17px; }
+.identity { display:flex; align-items:center; gap:10px; padding:2px 12px 8px; font-size:23px; letter-spacing:-.8px }
+.identity svg { width:36px; height:36px }
+.sidebar h2 { margin:26px 13px 9px; font-size:11px; color:#9398a7; font-weight:550; letter-spacing:1.6px }
+.sidebar button { display:flex; width:100%; align-items:center; gap:13px; font-size:14px; background:none; border:none; border-radius:9px; padding:12px 14px; margin:3px 0; color:#bcc0cc; transition:background .14s }
+.sidebar button svg { width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linejoin:round; stroke-linecap:round }
+.sidebar button:hover { background:#21232a; color:#fff }
+.sidebar button.is-active { background:#392820; color:#ffab80; font-weight:600 }
+.sidebar footer { margin-top:auto; padding-top:16px; }
+.sidebar footer span,.sidebar footer a { display:block; margin:0 12px 12px; color:#a3a8b6; font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-decoration:none }
+.sidebar footer a { border-top:1px solid #292b33; margin:16px 12px 0; padding:14px 2px 0 }
+.sidebar footer a:hover { color:var(--accent) }
+[data-state] { --signal:#999fad }
+[data-state=valid] { --signal:#76dcb3 }
+[data-state=expired] { --signal:#ff8f89 }
+[data-state=unknown] { --signal:#ffc277 }
+.sidebar button[data-state]::after { content:attr(data-label); flex:none; margin-left:auto; font-size:11px; font-weight:500; color:var(--signal) }
+.sidebar button[data-state] { gap:9px }
+@media(max-width:1150px){ .sidebar button[data-state] { padding-inline:9px; gap:8px } }
+.account-check strong::before { content:''; width:7px; height:7px; border-radius:50%; background:var(--signal); display:inline-block; margin-left:auto }
+.account-check { display:flex; flex-wrap:wrap; align-items:center; gap:12px; font-size:12px; color:var(--muted); margin-bottom:8px }
+.account-check strong { color:var(--signal) }
+.account-check strong::before { margin-right:7px }
+.account-check button { font:inherit; color:var(--accent); background:none; border:0; padding:3px }
+#console-root .foxy-console-pane > :first-child { max-width:none; width:100%; margin:0; background:var(--bg); padding:32px max(30px, calc((100% - 1040px)/2)) 72px; color:var(--text) }
+#console-root :is(.foxy-page,.fm-page,.fb-page,.fw-page,.fg-page,.fo-page) { font-size:14px; line-height:1.6 }
+#console-root h1 { font-size:26px; font-weight:650; letter-spacing:-.6px; line-height:1.35; margin:0 0 7px }
+#console-root h2 { font-size:16px; font-weight:600 }
+#console-root [class*="eyebrow"],#console-root p:empty { display:none }
+#console-root :is(.fb-card,.fw-card,.fo-card,.fg-section,.foxy-section,.fm-stats,.fg-summary,.foxy-summary) { background:var(--panel); border:1px solid #30323b; border-radius:14px; padding:21px 24px; margin:0 0 18px }
+#app :is(input:not([type=checkbox],[type=radio],[type=range]),textarea,select,option) { color-scheme:dark; color:#e6e9f0; background-color:#14161b; border-color:#383b46; font-family:inherit; font-size:13px; line-height:1.55; caret-color:#ffad88 }
+#app :is(select,input:not([type=checkbox],[type=radio],[type=range])) { min-height:36px; border-radius:8px; padding-inline:11px }
+#app option { background:#20232b; color:#f4f4f6 }
+#app :is(input,textarea)::placeholder { color:#8b91a0; opacity:1 }
+#app textarea { resize:vertical; min-height:62px; border-radius:9px }
+#app :is(input,textarea,select,button,a):focus-visible { outline:2px solid #ed986d; outline-offset:2px }
+#app input { accent-color:var(--accent) }
+#app button:disabled { cursor:not-allowed; opacity:.52 }
+#console-root button:not(:disabled):hover { filter:brightness(1.2) }
+#console-root :is(.fg-btn,.fb-btn,.fw-btn,.fo-btn,.foxy-button,.fm-button) { min-height:34px; font-size:13px; font-weight:500; padding:7px 14px; border-radius:8px; line-height:1.4 }
+#console-root button:is(.primary,.is-primary,.fb-btn-primary,.foxy-primary),#app .send-btn { background:#ffa178; color:#27150f; border:1px solid #ffa178; font-weight:600 }
+#console-root :is(.fo-error,.fw-error,.foxy-error,.fm-alert-error,.fb-error,.fg-error,.foxy-console-error,.fg-log.is-error span) { color:#ffaba3; background:#321f25; border-color:#68373c }
+#console-root :is(.fo-ok,.fw-ok,.fb-ok,.fm-alert-ok) { color:#89e0b4; background:#173329 }
+#console-root :is(.fo-grid,.fb-grid,.fw-grid) { gap:16px 22px }
+#console-root :is(.fo-grid,.fb-grid,.fw-grid) > * { min-width:0 }
+#console-root :is(.fo-head,.fw-head,.fb-head,.fg-head,.fm-header,.foxy-header) { margin:0 0 24px }
+#console-root :is(.fo-head,.fw-head,.fb-head,.fg-head,.fm-header,.foxy-header) p { color:#a4aab9; font-size:13px }
+#console-root .foxy-page > * { max-width:none }
+#console-root .fg-toolbar { position:sticky; top:-1px; z-index:4; background:#191b21; padding:12px; border:1px solid #333640; border-radius:10px }
+@media(max-height:740px){.sidebar{padding-block:12px}.sidebar h2{margin-block:15px 5px}.sidebar button{padding-block:8px}.sidebar footer{padding-top:8px}}
+@media(max-width:1150px){#app{grid-template-columns:182px minmax(0,1fr)} #console-root .foxy-console-pane > :first-child{padding-inline:22px} #console-root .fg-grid{grid-template-columns:minmax(0,1fr)}}
+
+.workspace-tabs,.call-live { display:flex; gap:6px; align-items:center; flex-wrap:wrap; padding:0 0 12px; margin:0 0 18px; border-bottom:1px solid #32343c }
+.workspace-tabs button { color:#b2b8c6; background:none; border:0; border-radius:8px; font:inherit; font-size:13px; padding:8px 14px }
+.workspace-tabs button:hover { background:#212229 }
+.workspace-tabs button[aria-pressed=true] { color:#ffb18d; background:#372822; font-weight:600 }
+.workspace-tabs .primary,.call-live button { margin-left:auto }
+.call-live { color:#9fe4be; background:#192f2a; border-radius:10px; padding:14px 20px; gap:12px }
+.credential-details { border-block:1px solid #31343c; margin:20px 0; padding:14px 0; color:#c1c6d1 }
+.credential-details summary { cursor:pointer; font-weight:500 }
+.credential-details[open] summary { margin-bottom:16px }
+#console-root .fo-btn.danger,#console-root .fw-btn.danger,#console-root .fb-btn-danger { color:#ffaaa9; border-color:#60393e; background:#322126 }
+#console-root .fg-toolbar { margin-bottom:16px }
+#console-root .fg-toolbar .fg-message { max-width:100%; overflow-wrap:anywhere }
+#console-root .fg-card { background:var(--panel); border:1px solid #30323b; border-radius:14px; padding:16px 20px }
+#console-root .fg-page { --bg:#1c1e24; --muted:#abb0bd; --accent:#ffa178 }
+#app .fg-section .fg-row { grid-template-columns:minmax(100px, 32%) minmax(0,1fr) }
+#console-root .fo-page .fo-toggle { color:#cfd2dc }
+
+#console-root .fb-header h1 { margin:0 0 6px; font-size:24px }
+#console-root .fb-header p { color:#a4aab9; font-size:13px }
+#console-root .social-tabs { position:sticky; top:0; padding:8px 0; background:var(--bg,#121317); z-index:3 }
+#console-root .social-tabs button { padding-inline:11px }
+#console-root .social-message { background:#1a322d; color:#9ee5c1; padding:10px 16px; border-radius:9px; overflow-wrap:anywhere }
+#console-root .social-message.error { color:#ffaeaa; background:#39262b }
+
+#chat-meta { color:#a7adba; font-size:12px; margin-top:5px; overflow-wrap:anywhere }
+#chat-session { max-width:200px; background:#1d2027; border:1px solid #3a3e49; padding:7px 10px; color:#eee; font-size:13px; border-radius:8px }
+.chat-topline,.chat-actions { flex-wrap:wrap }
+.chat-status:not(:empty) { padding:10px 0; overflow-wrap:anywhere }
+.msg-block { min-width:0 }
+.msg-meta { display:flex; gap:10px; align-items:center; margin-top:4px; font-size:11px; color:#949aaa }
+.msg-user .msg-meta { justify-content:flex-end }
+.msg-copy { border:none; padding:3px 2px; background:transparent; color:#b7bfce; font-size:12px }
+.msg-copy:hover { color:#ffae86 }
+#chat-input { font-family:inherit; font-size:14px }
+
+.speech-check { color:#abb2c2; margin:12px 0; font-size:12px; line-height:2; overflow-wrap:anywhere }
+.speech-check button,.speech-check span { margin-right:12px }
+.speech-check .missing { color:#ffb499 }
+.speech-check .ready { color:#93ddb7 }
+
+#console-root .fg-btn.danger { color:#ffaaa9; border-color:#60393e; background:#322126 }
+#console-root .fg-guidance { color:#ffc59c; overflow-wrap:anywhere; font-size:13px; margin-block:0 12px }
+#console-root .fg-actions { flex-wrap:wrap; justify-content:flex-end }
+#console-root .fg-actions .fg-check { white-space:nowrap; font-size:13px }
+#console-root .fg-toolbar .fg-message { flex:1 1 165px }
+#console-root .fg-control button { white-space:nowrap }
+
+#console-root .foxy-save { position:sticky; bottom:-1px; padding:12px 16px; background:#191b21; border:1px solid #34363f; border-radius:10px; margin-block:16px 0; z-index:3 }
+#console-root .foxy-save button { flex:none }
+#console-root .foxy-page { padding-bottom:15px }
+#console-root .call-live { position:sticky; top:0; z-index:3; overflow-wrap:anywhere }
+#console-root .fo-badge { max-width:50%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }

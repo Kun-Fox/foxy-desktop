@@ -1,0 +1,393 @@
+(() => {
+  'use strict'
+  const React = window.React
+  const h = React.createElement
+  const { useEffect } = React
+  const API = '/api/foxy-oopz'
+  const PANEL_ID = 'foxy-oopz'
+
+
+
+  async function request(path, options = {}) {
+    const response = await fetch(API + path, {
+      headers: { 'content-type': 'application/json', ...(options.headers || {}) },
+      ...options,
+    })
+    let body = {}
+    try { body = await response.json() } catch {}
+    if (!response.ok || body.ok === false) throw new Error(body.error || `HTTP ${response.status}`)
+    return body
+  }
+
+  const css = `
+    .fo-page { padding: 28px 32px 44px; max-width: 900px; color: var(--dsw-alias-label-primary, #1f2328); height: 100%; overflow: auto; box-sizing: border-box; overflow-anchor: none; }
+    .fo-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+    .fo-eyebrow { margin: 0 0 6px; color: var(--dsw-alias-label-tertiary, #6b7280); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+    .fo-head h1 { margin: 0; font-size: 22px; line-height: 1.25; }
+    .fo-head p { margin: 6px 0 0; color: var(--dsw-alias-label-tertiary, #6b7280); font-size: 12px; }
+    .fo-badge { flex: none; border: 1px solid var(--dsw-alias-bg-layer-3, #e5e7eb); border-radius: 999px; padding: 4px 10px; color: var(--dsw-alias-label-tertiary, #6b7280); font-size: 11px; }
+    .fo-card { margin-bottom: 14px; padding: 18px 20px; border: 1px solid var(--dsw-alias-bg-layer-3, #e5e7eb); border-radius: 12px; background: var(--dsw-alias-bg-layer-1, #fff); }
+    .fo-card h2 { margin: 0; font-size: 15px; }
+    .fo-card > p { margin: 5px 0 14px; color: var(--dsw-alias-label-tertiary, #6b7280); font-size: 12px; line-height: 1.6; }
+    .fo-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; }
+    .fo-field { min-width: 0; }
+    .fo-field label { display: block; color: var(--dsw-alias-label-secondary, #4b5563); font-size: 12px; font-weight: 600; }
+    .fo-field small { display: block; margin-top: 3px; color: var(--dsw-alias-label-tertiary, #6b7280); font-size: 11px; line-height: 1.45; }
+    .fo-field input, .fo-field select { width: 100%; box-sizing: border-box; margin-top: 5px; padding: 7px 9px; border: 1px solid var(--dsw-alias-bg-layer-3, #e5e7eb); border-radius: 7px; background: var(--dsw-alias-bg-layer-2, #f7f7f8); color: inherit; font: inherit; font-size: 12px; }
+    .fo-field textarea { width: 100%; box-sizing: border-box; margin-top: 5px; padding: 8px 9px; min-height: 100px; resize: vertical; border: 1px solid var(--dsw-alias-bg-layer-3, #e5e7eb); border-radius: 7px; background: var(--dsw-alias-bg-layer-2, #f7f7f8); color: inherit; font: inherit; font-size: 12px; }
+    .fo-toggle { display: flex; position: relative; align-items: flex-start; gap: 10px; margin-top: 10px; cursor: pointer; }
+    .fo-toggle button { position: relative; flex: none; width: 32px; height: 18px; margin-top: 1px; border: 0; border-radius: 999px; background: var(--dsw-alias-bg-layer-3, #d1d5db); padding: 0; cursor: pointer; }
+    .fo-toggle button::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform .15s ease; }
+    .fo-toggle[data-on="true"] button { background: #2f7d4a; }
+    .fo-toggle[data-on="true"] button::after { transform: translateX(14px); }
+    .fo-toggle strong { display: block; font-size: 12px; }
+    .fo-toggle small { display: block; margin-top: 2px; color: var(--dsw-alias-label-tertiary, #6b7280); font-size: 11px; }
+    .fo-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+    .fo-btn { border: 1px solid var(--dsw-alias-bg-layer-3, #e5e7eb); border-radius: 7px; padding: 7px 12px; background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+    .fo-btn.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+    .fo-btn.danger { color: #a33; border-color: rgba(180,40,40,.35); }
+    .fo-btn:disabled { opacity: .55; cursor: default; }
+    .fo-alert { margin: 10px 0 0; padding: 8px 10px; border-radius: 7px; font-size: 12px; }
+    .fo-error { color: #a33; background: rgba(180,40,40,.08); }
+    .fo-ok { color: #2f7d4a; background: rgba(40,130,70,.08); }
+    .fo-muted { margin: 8px 0; color: var(--dsw-alias-label-tertiary, #6b7280); font-size: 12px; }
+    .fo-members { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .fo-chip { border: 1px solid var(--dsw-alias-bg-layer-3, #e5e7eb); border-radius: 999px; background: transparent; color: inherit; font: inherit; font-size: 11px; padding: 3px 8px; cursor: pointer; }
+    .fo-log { margin-top: 10px; border-top: 1px solid var(--dsw-alias-bg-layer-3, #e5e7eb); }
+    .fo-row { padding: 9px 0; border-bottom: 1px solid var(--dsw-alias-bg-layer-3, #e5e7eb); font-size: 12px; }
+    .fo-row small { color: var(--dsw-alias-label-tertiary, #6b7280); font-size: 11px; }
+    @media (max-width: 720px) { .fo-page { padding: 20px 16px 32px; } .fo-grid { grid-template-columns: 1fr; } }
+  `
+
+  function Icon({ size = 18 }) {
+    return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+      h('path', { d: 'M4 6h16v10H9l-5 4V6Z' }),
+      h('path', { d: 'M8 10h8M8 13h5' }),
+      h('circle', { cx: 18, cy: 5, r: 2 }),
+    )
+  }
+
+  function Toggle({ checked, onChange, label, hint, disabled }) {
+    return h('div', { className: 'fo-toggle', 'data-on': checked ? 'true' : 'false', onClick: () => !disabled && onChange(!checked) },
+      h('button', { type: 'button', role: 'switch', 'aria-label': label, 'aria-checked': checked, disabled }),
+      h('span', null, h('strong', null, label), hint ? h('small', null, hint) : null),
+    )
+  }
+
+  function Field({ label, hint, children }) {
+    return h('div', { className: 'fo-field' }, h('label', null, label), hint ? h('small', null, hint) : null, children)
+  }
+
+  function Section({ title, description, children }) {
+    return h('section', { className: 'fo-card' }, h('h2', null, title), description ? h('p', null, description) : null, children)
+  }
+
+  function Panel() {
+    const [settings, setSettings] = React.useState(null)
+    const [status, setStatus] = React.useState(null)
+    const [busy, setBusy] = React.useState('')
+    const [tab, setTab] = React.useState('账号连接')
+    const [catalog, setCatalog] = React.useState(null)
+    const [presets, setPresets] = React.useState([])
+    const dirtyRef = React.useRef(false)
+    const actionId = React.useRef(0)
+    const CATALOG_KEY = 'foxy-oopz.catalog.v1'
+    const [loginPhone, setLoginPhone] = React.useState('')
+    const [loginPassword, setLoginPassword] = React.useState('')
+    const [error, setError] = React.useState('')
+    const [notice, setNotice] = React.useState('')
+
+    const refresh = React.useCallback(async () => {
+      try {
+        const data = await request('/status')
+        if (!dirtyRef.current) setSettings(data.settings)
+        setStatus(data.status)
+      } catch (err) { setError(err.message) }
+    }, [])
+
+    const loadPresets = React.useCallback(async () => {
+      try {
+        const data = await request('/presets')
+        setPresets(Array.isArray(data.presets) ? data.presets : [])
+      } catch (err) { setError(err.message) }
+    }, [])
+
+    React.useEffect(() => {
+      const style = document.createElement('style')
+      style.dataset.foxyOopz = 'true'
+      style.textContent = css
+      document.head.appendChild(style)
+      try {
+        window.localStorage.removeItem(CATALOG_KEY)
+      } catch {}
+      refresh()
+      loadPresets()
+      const unsubscribe = window.observePage('foxy-oopz', refresh, 4000)
+      return () => { unsubscribe(); style.remove() }
+    }, [refresh, loadPresets])
+
+    const setField = (key, value) => {
+      dirtyRef.current = true
+      setSettings((prev) => ({ ...prev, [key]: value }))
+    }
+    async function passwordLogin() {
+      if (dirtyRef.current) return setError('有未保存的设置，请先保存再切换账号')
+      setBusy('login'); setError(''); setNotice('')
+      try {
+        const data = await request('/login/password', {
+          method: 'POST',
+          body: JSON.stringify({ phone: loginPhone, password: loginPassword }),
+        })
+        dirtyRef.current = false
+        setStatus(data.status || status)
+        setCatalog(null)
+        await refresh()
+        if (!data.status?.connected) setError(data.status?.lastError || '已登录，但尚未建立连接')
+        else setNotice(`登录成功：${data.account?.personUid || ''}`)
+        setLoginPassword('')
+        setLoginPhone('')
+      } catch (err) { setError(err.message) }
+      finally { setBusy('') }
+    }
+
+    async function loadCatalog(areaId = settings?.voiceAreaId || '') {
+      setBusy('catalog'); setError('')
+      try {
+        const data = await request('/voice/catalog', { method: 'POST', body: JSON.stringify({ areaId }) })
+        setCatalog(data)
+
+        if (data.areaId && data.areaId !== settings?.voiceAreaId) setField('voiceAreaId', data.areaId)
+        const channels = (data.channels || []).filter((channel) =>
+          String(channel.type).toUpperCase().includes('VOICE') || channel.type === 1)
+        const current = settings?.voiceChannelId || ''
+        if (current && !channels.some(channel => String(channel.id) === String(current))) {
+          setField('voiceChannelId', '')
+        }
+      } catch (err) { setError(err.message) }
+      finally { setBusy('') }
+    }
+    async function save() {
+      setBusy('save'); setError(''); setNotice('')
+      try {
+        const data = await request('/settings', { method: 'POST', body: JSON.stringify(settings) })
+        dirtyRef.current = false
+        setSettings(data.settings); setStatus(data.status); setNotice(data.settings.enabled && !data.status.connected ? '已保存，连接未成功，请检查状态' : '设置已保存')
+      } catch (err) { setError(err.message) } finally { setBusy('') }
+    }
+    async function action(name, path, body) {
+      if (dirtyRef.current && ['start','call','tts'].includes(name)) return setError('请先保存改动，再执行此操作')
+      const id = ++actionId.current
+      setBusy(name); setError(''); setNotice('')
+      try {
+        const data = await request(path, { method: 'POST', body: JSON.stringify(body || {}) })
+        if (id !== actionId.current) return
+        if (name === 'logout') { dirtyRef.current = false; setCatalog(null); window.localStorage.removeItem(CATALOG_KEY); await refresh() }
+        if (data.status) setStatus(data.status)
+        if (data.voice?.audio === false) setNotice(data.voice.warning || data.voice.note || '已进入语音频道，但未建立音频')
+        else setNotice(name === 'start' ? '已连接 OOPZ' : name === 'stop' ? '已断开 OOPZ' : name === 'logout' ? '已退出 OOPZ 登录' : name === 'end' ? '已退出语音频道' : name === 'tts' ? 'TTS 已播放' : '操作完成')
+      } catch (err) {
+        if (id === actionId.current) setError(err.message)
+      } finally {
+        if (id === actionId.current) setBusy('')
+      }
+    }
+
+    if (!settings) return h('div', { className: 'fo-page' }, error ? h('p', { className: 'fo-alert fo-error' }, error) : '加载中…')
+
+    const presetOptions = [...presets]
+    if (settings.memoryPresetId && !presetOptions.some((preset) => preset.id === settings.memoryPresetId)) {
+      presetOptions.push({ id: settings.memoryPresetId, label: `${settings.memoryPresetId}（当前）` })
+    }
+
+    return h('div', { className: 'fo-page' },
+      h('header', { className: 'fo-head' },
+        h('div', null,
+          h('p', { className: 'fo-eyebrow' }, ''),
+          h('h1', null, 'OOPZ 语音'),
+          h('p', null, '连接账号后，选择语音频道与回复方式。'),
+        ),
+        h('span', { className: 'fo-badge' }, status?.connected ? '已连接 · ' + (settings.personUid || 'OOPZ') : status?.starting ? '连接中' : status?.running ? '正在重连' : '未连接'),
+      ),
+      error ? h('p', { className: 'fo-alert fo-error' }, error) : null,
+      notice ? h('p', { className: 'fo-alert fo-ok' }, notice) : null,
+
+      h('div', { className: 'workspace-tabs' },
+        ...['账号连接', '语音频道', '识别与合成', '模型与记忆', '运行记录'].map(label =>
+          h('button', { key: label, 'aria-pressed': tab === label, onClick: () => setTab(label) }, label)),
+        h('button', { className: 'fo-btn primary', disabled: !!busy || !!status?.call || status?.joining || status?.ending || !dirtyRef.current, onClick: save }, busy === 'save' ? '保存中…' : dirtyRef.current ? '保存改动' : '保存设置'),
+      ),
+      status?.lastError && !error && h('p', { className: 'fo-alert fo-error' }, status.lastError),
+      (status?.joining || busy === 'call') && h('div',{className:'call-live'},
+        h('strong',null,'正在加入语音频道…'),
+        h('button',{className:'fo-btn danger',onClick:()=>action('end','/call/end')},'取消加入')),
+      (status?.ending || busy === 'end') && h('div',{className:'call-live'},'正在结束通话并保存记录…'),
+      status?.call && busy !== 'end' && h('div', { className: 'call-live' },
+        h('strong', null, status.call.audio ? '语音已连接' : '音频断开，正在尝试恢复'),
+        h('span', null, status.channel),
+        h('span', null, '已通话 ' + Math.max(0,Math.floor((Date.now() - Date.parse(status.call.startedAt))/60000)) + ' / ' + (status.settings?.maxCallMinutes || settings.maxCallMinutes) + ' 分钟'),
+        h('button', { className: 'fo-btn danger', disabled: busy === 'end', onClick: () => action('end', '/call/end') }, '结束通话')),
+      tab === '账号连接' && h(Section, { title: '登录 OOPZ', description: '手机号和密码仅供本次登录使用。也可以展开下方选项，填写已有凭据。' },
+        h('div', { className: 'fo-grid' },
+          h(Field, { label: '手机号', hint: '仅用于本次登录，不会保存' }, h('input', { value: loginPhone, onChange: (e) => setLoginPhone(e.target.value) })),
+          h(Field, { label: '密码', hint: '仅用于本次登录，不会保存' }, h('input', { type: 'password', value: loginPassword, onChange: (e) => setLoginPassword(e.target.value) })),
+        ),
+        h('div', { className: 'fo-actions' },
+          h('button', { className: 'fo-btn primary', disabled: !!busy || !!status?.call || !loginPhone || !loginPassword, onClick: passwordLogin }, busy === 'login' ? '登录中…' : '登录并连接'),
+          h('button', { className: 'fo-btn', disabled: !!busy, onClick: () => window.open('https://web.oopz.cn/#/login', '_blank') }, '打开 OOPZ 网页'),
+        ),
+        h('details', { className: 'credential-details' },
+          h('summary', null, '手动配置连接凭据'),
+          h('div', { className: 'fo-grid' },
+          h(Field, { label: 'Device ID', hint: 'OOPZ_DEVICE_ID' }, h('input', { value: settings.deviceId || '', onChange: (e) => setField('deviceId', e.target.value) })),
+          h(Field, { label: 'Person UID', hint: '机器人账号 UID' }, h('input', { value: settings.personUid || '', onChange: (e) => setField('personUid', e.target.value) })),
+          h(Field, { label: 'JWT Token', hint: settings.jwtTokenSet ? '已保存；留空表示不修改' : 'OOPZ_JWT_TOKEN' }, h('input', { type: 'password', value: settings.jwtToken || '', placeholder: settings.jwtTokenSet ? '已保存，留空不修改' : '', onChange: (e) => setField('jwtToken', e.target.value) })),
+          h(Field, { label: 'Private Key', hint: settings.privateKeySet ? '已保存；留空表示不修改' : 'PKCS8 PEM，换行可用 \\n' }, h('textarea', { rows: 4, value: settings.privateKey || '', placeholder: settings.privateKeySet ? '已保存，留空不修改' : '-----BEGIN PRIVATE KEY-----\\n...', onChange: (e) => setField('privateKey', e.target.value) })),
+          ),
+        ),
+        h(Toggle, { checked: settings.enabled, onChange: (v) => setField('enabled', v), label: '启动 Foxy 时自动连接', hint: '保存后自动连接；关闭不会删除凭据。' }),
+        h('div', { className: 'fo-actions' },
+          h('button', { className: 'fo-btn', disabled: !!busy || status?.connected || status?.starting, onClick: () => action('start', '/start') }, '连接'),
+          h('button', { className: 'fo-btn danger', disabled: (!status?.running && !status?.starting && busy !== 'start') || busy === 'stop', onClick: () => action('stop', '/stop') }, '断开 OOPZ'),
+          h('button', { className: 'fo-btn danger', disabled: !!busy, onClick: () => { if (window.confirm('退出登录会清除本机账号凭据、频道选择并关闭自动连接。模型设置、成员名单和通话记录会保留。继续？')) action('logout', '/logout') } }, '退出登录'),
+        ),
+      ),
+
+      tab === '语音频道' && h(Section, { title: '频道与成员', description: '读取频道列表或手动输入分区与频道 ID。启用语音后保存，再开始通话。' },
+        h('div', { className: 'fo-grid' },
+          h(Field, { label: '语音 Area ID' }, h('input', { value: settings.voiceAreaId || '', onChange: (e) => setField('voiceAreaId', e.target.value) })),
+          h(Field, { label: '语音 Channel ID' }, h('input', { value: settings.voiceChannelId || '', onChange: (e) => setField('voiceChannelId', e.target.value) })),
+          h(Field, { label: '分区 / 频道', hint: '连接后从 OOPZ 实时读取；选择会自动填入上方 ID' },
+            h('button', { className: 'fo-btn', disabled: !!busy || !status?.connected, onClick: () => loadCatalog() }, busy === 'catalog' ? '读取中…' : '读取分区/频道/成员')),
+          catalog?.message ? h('p', { className: 'fo-alert fo-error' }, catalog.message) : null,
+          catalog?.warnings?.length ? h('p', { className: 'fo-muted' }, catalog.warnings.join('；')) : null,
+          catalog ? h(Field, { label: '已加入的分区' },
+            h('select', { value: catalog.areaId || '', onChange: (e) => { setField('voiceAreaId', e.target.value); loadCatalog(e.target.value) } },
+              (catalog.areas || []).map((area) => h('option', { value: area.id }, `${area.name || area.id}${Number.isFinite(Number(area.memberCount)) ? ` (${area.memberCount})` : ''}`)))) : null,
+          catalog ? h(Field, { label: '语音频道' },
+            h('select', { value: settings.voiceChannelId || '', onChange: (e) => setField('voiceChannelId', e.target.value) },
+              h('option', { value: '' }, '请选择语音频道'),
+              (catalog.channels || []).filter((channel) => String(channel.type).toUpperCase().includes('VOICE') || channel.type === 1).map((channel) => h('option', { value: channel.id }, `${channel.name || channel.id} · ${channel.group || ''}`)))) : null,
+          catalog && (catalog.members || []).length ? h(Field, { label: '频道成员', hint: '下拉选择；Ctrl/⌘ 可多选，写入当前模式的名单' },
+            h('select', {
+              multiple: true,
+              size: 6,
+              value: Array.isArray(settings.listenUserIds) ? settings.listenUserIds : String(settings.listenUserIds || '').split(/[,，\s]+/),
+              onChange: (e) => setField('listenUserIds', Array.from(e.target.selectedOptions).map((option) => option.value)),
+            }, (catalog.members || []).map((member) => h('option', { value: member.uid }, `${member.name} · ${member.uid}`)))) : null,
+          h(Field, { label: '监听模式' },
+            h('select', { value: settings.listenMode || 'all', onChange: (e) => setField('listenMode', e.target.value) },
+              h('option', { value: 'all' }, '所有人'),
+              h('option', { value: 'allow' }, '仅名单内'),
+              h('option', { value: 'deny' }, '名单外'),
+            )),
+          h(Field, { label: '允许/拒绝用户 ID', hint: '支持 OOPZ 账号 ID 或语音数字 ID，用逗号、空格分隔' }, h('input', { value: Array.isArray(settings.listenUserIds) ? settings.listenUserIds.join(', ') : settings.listenUserIds || '', onChange: (e) => setField('listenUserIds', e.target.value) })),
+          h(Field, { label: '静音用户 ID', hint: '优先级最高' }, h('input', { value: Array.isArray(settings.muteUserIds) ? settings.muteUserIds.join(', ') : settings.muteUserIds || '', onChange: (e) => setField('muteUserIds', e.target.value) })),
+        ),
+        h(Toggle, { checked: settings.voiceEnabled, onChange: (v) => setField('voiceEnabled', v), label: '启用语音通话', hint: '可在识别与合成页配置唤醒词，或关闭自动回复。' }),
+        h(Field, { label: '通话时限（分钟）', hint: '1 至 240 分钟，到时自动离开频道' },
+          h('input', { type:'number', min:1, max:240, value: settings.maxCallMinutes ?? 60, onChange:e => setField('maxCallMinutes', e.target.value) })),
+        h(Toggle, { checked: settings.autoJoinVoice, onChange: (v) => setField('autoJoinVoice', v), label: '连接后自动进入语音频道', hint: '使用上方语音 Area/Channel。' }),
+        h('div', { className: 'fo-actions' },
+          h('button', { className: 'fo-btn', disabled: !!busy || !status?.call, title: status?.call ? '' : '请先开始语音通话', onClick: () => action('tts', '/tts/test', { text: '你好，我是 Foxy。' }) }, '测试 TTS'),
+          h('button', { className: 'fo-btn', disabled: !!busy || !!status?.call || status?.joining || status?.ending || !status?.connected || !settings.voiceEnabled || !settings.voiceAreaId || !settings.voiceChannelId, onClick: () => action('call', '/call/start', { area: settings.voiceAreaId, channel: settings.voiceChannelId }) }, '开始语音通话'),
+        ),
+        status?.call ? h('p', { className: 'fo-muted' }, `通话中：${status.call.id}（${status.call.startedAt}）`) : h('p', { className: 'fo-muted' }, '当前没有进行中的通话。'),
+        status?.call?.warning && h('p', { className: 'fo-alert fo-error' }, status.call.warning),
+        status?.call && h('p', { className: 'fo-muted' }, '本次收到的语音数字 ID  ' + (status.call.speakerIds?.join('、') || '等待成员说话')),
+        status?.call ? h(Field, { label: '实时转写', hint: '静音断句后自动追加；Foxy 的回复也会出现在这里。' },
+          (status.call.turns || []).length
+            ? h('div', { className: 'fo-log' }, status.call.turns.map((turn, index) => h('div', { className: 'fo-row', key: `${turn.at || ''}-${index}` },
+              h('small', null, `${turn.speaker || '未知'}${turn.source ? ` · ${turn.source}` : ''}`),
+              h('div', null, turn.text || ''))))
+            : h('p', { className: 'fo-muted' }, '等待语音…'))
+          : null,
+      ),
+
+      tab === '识别与合成' && h(Section, { title: '识别与合成', description: '设置语音识别、唤醒条件和播报声音。' },
+        h(Toggle, {checked:settings.replyEnabled, onChange:v=>setField('replyEnabled',v), label:'允许自动回复', hint:'关闭后仍可本地转写。通话记录会保存在这台电脑上。'}),
+        h(window.SpeechCheck, { platform:'oopz', dirty:dirtyRef.current }),
+        h('div', { className: 'fo-grid' },
+          !['none','windows'].includes(settings.sttProvider) && h(Field, { label: 'Python 路径' },
+            h('input', {value:settings.sttPython || '', placeholder:'python', onChange:e=>setField('sttPython',e.target.value)})),
+          h(Field, { label: 'FFmpeg 路径' },
+            h('input', {value:settings.ffmpegPath || '', placeholder:'ffmpeg', onChange:e=>setField('ffmpegPath',e.target.value)})),
+          h(Field, { label: '离线识别', hint: '自动模式优先选择已有的 SenseVoice 模型，否则使用 Windows 中文识别' },
+            h('select', { value: settings.sttProvider || 'auto', onChange: (e) => setField('sttProvider', e.target.value) },
+              h('option', { value: 'auto' }, '自动选择'),
+              h('option', { value: 'windows' }, 'Windows 中文'),
+              h('option', { value: 'sensevoice' }, '本地 SenseVoice'),
+              h('option', { value: 'none' }, '关闭'),
+            )),
+          !['none','windows'].includes(settings.sttProvider) && h(Field, { label: 'SenseVoice 模型目录', hint: '留空使用 data/home/speech-to-text/sensevoice/models/sensevoice-onnx' },
+            h('input', { value: settings.sttModelDir || '', onChange: (e) => setField('sttModelDir', e.target.value) })),
+          h(Field, { label: '语音回复模式', hint: '只对转写文本生效；需要填 LLM API Key' },
+            h('select', { value: settings.replyMode || 'trigger', onChange: (e) => setField('replyMode', e.target.value) },
+              h('option', { value: 'off' }, '不自动回复'),
+              h('option', { value: 'trigger' }, '仅唤醒词'),
+              h('option', { value: 'all' }, '每条都回'),
+            )),
+          h(Field, { label: '唤醒词', hint: '逗号或空格分隔；留空时“仅唤醒词”等同每条都回' },
+            h('input', { value: Array.isArray(settings.triggerWords) ? settings.triggerWords.join(', ') : settings.triggerWords || '', onChange: (e) => setField('triggerWords', e.target.value) })),
+          h(Field, { label: '回复冷却（毫秒）' },
+            h('input', { type: 'number', min: 1000, max: 120000, step: 1000, value: settings.replyCooldownMs || 6000, onChange: (e) => setField('replyCooldownMs', Number(e.target.value) || 6000) })),
+          h(Field, { label: '静音断句（毫秒）', hint: '说完后静音多久算一整句；建议 700–1200' },
+            h('input', { type: 'number', min: 300, max: 5000, step: 100, value: settings.vadSilenceMs || 900, onChange: (e) => setField('vadSilenceMs', Number(e.target.value) || 900) })),
+          h(Field, { label: '最短语音（毫秒）', hint: '过滤咳嗽/噪声' },
+            h('input', { type: 'number', min: 150, max: 3000, step: 50, value: settings.vadMinSpeechMs || 300, onChange: (e) => setField('vadMinSpeechMs', Number(e.target.value) || 300) })),
+          h(Field, { label: '最长整句（毫秒）', hint: '超过则强制切段，避免一直不说' },
+            h('input', { type: 'number', min: 3000, max: 60000, step: 1000, value: settings.vadMaxUtteranceMs || 15000, onChange: (e) => setField('vadMaxUtteranceMs', Number(e.target.value) || 15000) })),
+          h(Field, { label: '语音阈值 RMS', hint: '环境嘈杂可调高；默认 0.008' },
+            h('input', { type: 'number', min: 0.001, max: 0.1, step: 0.001, value: settings.vadThreshold || 0.008, onChange: (e) => setField('vadThreshold', Number(e.target.value) || 0.008) })),
+          h(Field, { label: 'TTS 适配器' },
+            h('select', { value: settings.ttsProvider || 'windows-sapi', onChange: (e) => setField('ttsProvider', e.target.value) },
+              h('option', { value: 'windows-sapi' }, 'Windows SAPI（本机）'),
+              h('option', { value: 'edge-tts' }, 'Edge TTS'),
+              h('option', { value: 'gpt-sovits' }, 'GPT-SoVITS'),
+              h('option', { value: 'none' }, '关闭'),
+            )),
+          h(Field, { label: 'TTS Voice ID', hint: 'Windows SAPI 的 Voice ID' }, h('input', { value: settings.ttsVoice || '', onChange: (e) => setField('ttsVoice', e.target.value) })),
+          h(Field, { label: 'GPT-SoVITS URL' }, h('input', { value: settings.gptSovitsUrl || '', onChange: (e) => setField('gptSovitsUrl', e.target.value) })),
+          h(Field, { label: 'OOPZ 语音侧车 URL', hint: '留空使用本机 127.0.0.1:7899，地址必须可信' }, h('input', { value: settings.sidecarUrl || '', onChange: (e) => setField('sidecarUrl', e.target.value) })),
+          h(Field, { label: 'Agora App ID', hint: '留空使用 OOPZ 默认 App ID；侧车用' }, h('input', { value: settings.agoraAppId || '', onChange: (e) => setField('agoraAppId', e.target.value) })),
+          h(Toggle, { checked: settings.autoStartSidecar !== false, onChange: (v) => setField('autoStartSidecar', v), label: '自动启动本地语音侧车', hint: '仅 sidecarUrl 指向 127.0.0.1/localhost 时生效；需要 sidecar 依赖已安装。' }),
+        ),
+      ),
+      tab === '模型与记忆' && h(Section, { title: '模型与记忆', description: '设置对话接口和通话结束后的记忆归档。' },
+        h('div', { className: 'fo-grid' },
+          h(Field, { label: 'Base URL' }, h('input', { value: settings.llmBaseUrl || '', onChange: (e) => setField('llmBaseUrl', e.target.value) })),
+          h(Field, { label: '模型名' }, h('input', { value: settings.llmModel || '', onChange: (e) => setField('llmModel', e.target.value) })),
+          h(Field, { label: 'API Key', hint: settings.llmApiKeySet ? '已保存；留空表示不修改' : '只保存在本机' }, h('input', { type: 'password', value: settings.llmApiKey || '', placeholder: settings.llmApiKeySet ? '已保存，留空不修改' : 'sk-...', onChange: (e) => setField('llmApiKey', e.target.value) })),
+          h(Field, { label: '语音角色', hint: '此角色也用于保存通话摘要。' },
+            h('select', { value: settings.memoryPresetId || '', onChange: (e) => setField('memoryPresetId', e.target.value) },
+              h('option', { value: '' }, '默认 foxy3'),
+              presetOptions.map((preset) => h('option', { key: preset.id, value: preset.id }, preset.label || preset.id)))),
+          h(Field, { label: '记忆归属', hint: '语音自动回复只参考当前通话，不读取其他会话的聊天记录。' },
+            h('p', { className: 'fo-muted' }, settings.memoryPresetId || 'foxy3')),
+        ),
+        h(Field, { label: '系统提示词（附加）', hint: '追加在 persona 后；不会替代 Foxy 预设。' },
+          h('textarea', { rows: 5, value: settings.systemPrompt || '', onChange: (e) => setField('systemPrompt', e.target.value) })),
+        h(Toggle, { checked: settings.enableMemory, onChange: (v) => setField('enableMemory', v), label: '写入 Foxy 记忆', hint: '开启后，结束通话时可使用模型生成摘要并写入长期记忆。关闭后只保留本地通话记录。' }),
+      ),
+
+      tab === '运行记录' && h(Section, { title: '运行状态', description: 'OOPZ 连接、最近消息与通话记录。' },
+        h('div', { className: 'fo-grid' },
+          h(Field, { label: '连接' }, h('p', { className: 'fo-muted' }, status?.connected ? '已连接' : status?.starting ? '连接中' : status?.running ? '正在重连' : '未连接')),
+          h(Field, { label: '最近错误' }, h('p', { className: 'fo-muted' }, status?.lastError || '无')),
+        ),
+        h('div', { className: 'fo-log' },
+          (status?.history || []).length
+            ? status.history.map((row, index) => h('div', { className: 'fo-row', key: index }, h('small', null, new Date(row.at).toLocaleString()), h('div', null, row.text)))
+            : h('p', { className: 'fo-muted' }, '暂无消息记录。'),
+        ),
+        (status?.calls || []).length
+          ? h('div', { className: 'fo-log' }, status.calls.map((row) => h('div', { className: 'fo-row', key: row.callId },
+              h('small', null, `${row.startedAt} · ${row.turns} 轮`),
+              h('div', null, row.summary || '未生成摘要'),
+            )))
+          : null,
+      ),
+    )
+  }
+
+  window.__FOXY_CONSOLE__.pages.push({ id: PANEL_ID, label: 'OOPZ', order: 16, Component: Panel })
+})()

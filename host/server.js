@@ -7,7 +7,7 @@ const { pathToFileURL } = require('node:url')
 const { createHostContext } = require('./context')
 const { createChatService } = require('./chat')
 
-const PLUGIN_DIRS = ['dsh-foxy', 'dsh-foxy-memory', 'dsh-foxy-bili', 'dsh-foxy-weibo', 'dsh-foxy-game', 'dsh-foxy-oopz']
+const MODULE_DIRS = ['foxy', 'foxy-memory', 'foxy-bili', 'foxy-weibo', 'foxy-game', 'foxy-oopz']
 
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -43,81 +43,63 @@ function sendJson(res, status, payload) {
 }
 
 function createRequest(req, body, port) {
-  const bodyText = body == null ? '' : (typeof body === 'string' ? body : JSON.stringify(body))
-  return {
+  return new Request('http://127.0.0.1:' + port + req.url, {
     method: req.method,
-    url: 'http://127.0.0.1:' + port + req.url,
     headers: req.headers,
-    async json() { return JSON.parse(bodyText || '{}') },
-    async text() { return bodyText },
-  }
+    body: body == null ? undefined : JSON.stringify(body),
+  })
 }
 
 async function startHost({ appDir, dataDir, log }) {
-  process.env.DSH_HOME = dataDir
+  process.env.FOXY_HOME = dataDir
   process.env.FOXY_DESKTOP_APP_DIR = appDir
 
-  const host = {
-    version: '1.0.0',
-    dataDir,
-    appDir,
-    name: 'foxy',
-    async start() {},
-    async stop() {},
-    async loadPlugin(plugin, config) {
-      const module = typeof plugin === 'string'
-        ? await import(pathToFileURL(path.join(appDir, 'plugins', plugin, 'lib', 'index.js')).href)
-        : plugin
-      if (!module || typeof module.apply !== 'function') throw new Error('plugin has no apply: ' + String(plugin))
-      return module.apply(ctx, config || {})
-    },
-  }
-
-  const ctx = createHostContext(host, log)
   const routeTable = new Map()
-  const connectionService = {
-    fetch: {
-      register(entry) {
-        if (!entry || typeof entry.path !== 'string') return () => {}
-        const methods = Array.isArray(entry.methods) ? entry.methods : entry.methods ? [entry.methods] : ['GET']
-        for (const method of methods) {
-          routeTable.set(String(method).toUpperCase() + ' ' + entry.path, entry)
-        }
-        log('[host] route registered: ' + methods.join(',') + ' ' + entry.path)
-        return () => {
-          for (const method of methods) {
-            const key = String(method).toUpperCase() + ' ' + entry.path
-            if (routeTable.get(key) === entry) routeTable.delete(key)
-          }
-        }
-      },
-    },
-  }
-  ctx.provide('connection', connectionService)
-  ctx.connection = connectionService
-  host.context = ctx
-  ctx.provide('host', host)
-
-  for (const id of PLUGIN_DIRS) {
-    try {
-      const module = await import(pathToFileURL(path.join(appDir, 'plugins', id, 'lib', 'index.js')).href)
-      log('[host] loaded module ' + id + ' exports=' + Object.keys(module).join(','))
-      if (typeof module.apply === 'function') {
-        await module.apply(ctx, {})
-        log('[host] applied ' + id)
-      }
-    } catch (error) {
-      log('[host] plugin ' + id + ' failed: ' + (error && error.stack || error))
+  const ctx = createHostContext(log, (pathname, methods, handler) => {
+    for (const method of methods) {
+      const key = method + ' ' + pathname
+      if (routeTable.has(key)) throw new Error('重复路由 ' + key)
+      routeTable.set(key, handler)
     }
+  })
+  // The console enumerates user presets, while chat also knows the bundled one.
+  const presetDir = path.join(dataDir, 'foxy', 'presets')
+  fs.mkdirSync(presetDir, { recursive: true })
+  if (!fs.existsSync(path.join(presetDir, 'foxy3.yaml')) && !fs.existsSync(path.join(presetDir, 'foxy3.yml'))) {
+    fs.copyFileSync(path.join(appDir, 'modules', 'foxy', 'presets', 'foxy3.yml'),
+      path.join(presetDir, 'foxy3.yml'), fs.constants.COPYFILE_EXCL)
+  }
+
+  for (const id of MODULE_DIRS) {
+    try {
+      const module = await import(pathToFileURL(path.join(appDir, 'modules', id, 'lib', 'index.js')).href)
+      const instance = await module.apply(ctx, {})
+      if (typeof instance?.dispose === 'function') ctx.onDispose(() => instance.dispose())
+      log('[host] applied ' + id)
+    } catch (error) {
+      await ctx.dispose()
+      throw new Error('无法加载模块 ' + id + '：' + error.message, { cause: error })
+    }
+  }
+
+  const { checkSpeech } = require('./speech')
+  for (const platform of ['game','oopz']) {
+    ctx.route('/api/foxy-' + platform + '/speech/check', ['POST'], async () =>
+      Response.json(await checkSpeech(dataDir, platform)))
   }
 
   const chat = createChatService({ ctx, dataDir, appDir, log })
   const webDir = path.join(appDir, 'web')
-  const pluginsDir = path.join(appDir, 'plugins')
+  const modulesDir = path.join(appDir, 'modules')
 
   const server = http.createServer(async (req, res) => {
     try {
-      const url = new URL(req.url, 'http://127.0.0.1')
+      const authority = '127.0.0.1:' + server.address().port
+      if (req.headers.host !== authority || (req.headers.origin && req.headers.origin !== 'http://' + authority)
+          || req.headers['sec-fetch-site'] === 'cross-site') {
+        res.writeHead(403); res.end('forbidden'); return
+      }
+      const url = new URL(req.url, 'http://' + authority)
       const pathname = decodeURIComponent(url.pathname)
       const method = String(req.method || 'GET').toUpperCase()
 
@@ -134,7 +116,7 @@ async function startHost({ appDir, dataDir, log }) {
         if (!entry) { sendJson(res, 404, { ok: false, error: '未知接口 ' + pathname }); return }
         const body = method === 'GET' || method === 'HEAD' ? null : await readBody(req)
         const request = createRequest(req, body, server.address().port)
-        const response = await entry.fetch(request)
+        const response = await entry(request)
         if (response && typeof response.arrayBuffer === 'function' && typeof response.status === 'number') {
           const headers = {}
           if (response.headers && typeof response.headers.forEach === 'function') {
@@ -152,9 +134,12 @@ async function startHost({ appDir, dataDir, log }) {
 
       let targetRoot = webDir
       let relative = pathname === '/' ? '/index.html' : pathname
-      if (relative.startsWith('/plugins/')) {
-        targetRoot = pluginsDir
-        relative = relative.slice('/plugins'.length)
+      if (relative.startsWith('/modules/')) {
+        if (!MODULE_DIRS.some(id => relative === '/modules/' + id + '/lib/client.js')) {
+          res.writeHead(404); res.end(); return
+        }
+        targetRoot = modulesDir
+        relative = relative.slice('/modules'.length)
       }
       const filePath = path.normalize(path.join(targetRoot, relative))
       if (!filePath.startsWith(path.normalize(targetRoot + path.sep)) && filePath !== path.normalize(targetRoot)) {
@@ -187,6 +172,7 @@ async function startHost({ appDir, dataDir, log }) {
     url,
     port,
     async dispose() {
+      chat.cancel()
       await ctx.dispose()
       await new Promise((resolve) => server.close(() => resolve()))
     },

@@ -9,31 +9,29 @@
 </head>
 <body>
   <div id="app">
-    <header class="topbar">
-      <div class="brand">
-        <div class="brand-mark">F</div>
-        <div class="brand-text">
-          <div class="brand-name">Foxy</div>
-          <div class="brand-sub">独立桌面版</div>
-        </div>
+    <aside class="sidebar">
+      <div class="identity">
+        <svg viewBox="0 0 40 40" aria-hidden="true"><path fill="#ff9866" d="M3 4l12 7h10l12-7-3 17-14 15L6 21z"/><path fill="#ffd1ac" d="M6 21l10 2 4 7 4-7 10-2-14 15z"/><path fill="#221e1f" d="M11 17l6 2-2 2zm18 0-6 2 2 2zM17 29h6l-3 3z"/></svg>
+        <strong>Foxy</strong>
       </div>
-      <nav class="topnav" aria-label="主导航">
-        <button class="topnav-tab is-active" data-tab="chat" type="button">对话</button>
-        <button class="topnav-tab" data-tab="console" type="button">控制台</button>
-      </nav>
-      <div class="topbar-right">
-        <span id="model-badge" class="model-badge"></span>
-        <button id="chat-settings-btn" class="ghost-btn" type="button">模型设置</button>
-      </div>
-    </header>
-
+      <nav id="navigation" aria-label="主导航"></nav>
+      <footer>
+        <button id="chat-settings-btn" type="button"><svg viewBox="0 0 24 24"><path d="M3 7h5m4 0h9M3 17h10m4 0h4M8 4h4v6H8zm5 10h4v6h-4z"/></svg>对话模型</button>
+        <span id="model-badge"></span>
+        <a target="_blank" rel="noopener noreferrer" href="https://github.com/Kun-Fox/foxy-desktop/issues">问题反馈 ↗</a>
+      </footer>
+    </aside>
     <main class="main">
       <section id="view-chat" class="view is-active">
         <div class="chat-shell">
           <div class="chat-topline">
-            <div class="chat-title">和 Foxy 聊天</div>
+            <div>
+              <div class="chat-title">和 Foxy 聊天</div>
+              <div id="chat-meta"></div>
+            </div>
             <div class="chat-actions">
-              <span id="chat-status" class="chat-status"></span>
+              <select id="chat-session" aria-label="切换对话"></select>
+              <button id="chat-new" type="button" class="ghost-btn">新对话</button>
               <button id="chat-clear-btn" class="ghost-btn" type="button">清空对话</button>
             </div>
           </div>
@@ -61,10 +59,11 @@
             </div>
           </div>
 
+          <div id="chat-status" class="chat-status" role="status"></div>
           <div id="chat-messages" class="chat-messages"></div>
 
           <div class="chat-composer">
-            <textarea id="chat-input" rows="2" placeholder="和 Foxy 说点什么…（Enter 发送，Shift+Enter 换行）"></textarea>
+            <textarea id="chat-input" rows="1" placeholder="和 Foxy 说点什么…（Enter 发送，Shift+Enter 换行）"></textarea>
             <button id="chat-send-btn" class="send-btn" type="button">发送</button>
           </div>
         </div>
@@ -80,14 +79,14 @@
   <script src="/vendor/react-dom.js"></script>
   <script>
     window.__FOXY_CONSOLE__ = { pages: [], listeners: new Set() }
-    window.__ModuleLoader__ = { regs: new Map(), load(reg) { this.regs.set(reg.id, reg) } }
   </script>
-  <script src="/plugins/dsh-foxy/lib/client.js"></script>
-  <script src="/plugins/dsh-foxy-memory/lib/client.js"></script>
-  <script src="/plugins/dsh-foxy-bili/lib/client.js"></script>
-  <script src="/plugins/dsh-foxy-weibo/lib/client.js"></script>
-  <script src="/plugins/dsh-foxy-game/lib/client.js"></script>
-  <script src="/plugins/dsh-foxy-oopz/lib/client.js"></script>
+  <script src="/modules/foxy/lib/client.js"></script>
+  <script src="/modules/foxy-memory/lib/client.js"></script>
+  <script src="/modules/foxy-bili/lib/client.js"></script>
+  <script src="/modules/foxy-weibo/lib/client.js"></script>
+  <script src="/modules/foxy-game/lib/client.js"></script>
+  <script src="/modules/foxy-oopz/lib/client.js"></script>
+  <script src="/navigation.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

@@ -1,0 +1,10 @@
+{
+  "name": "foxy-bili",
+  "version": "0.9.8",
+  "type": "module",
+  "license": "MIT",
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  },
+  "private": true
+}

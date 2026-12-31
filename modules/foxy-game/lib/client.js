@@ -1,0 +1,569 @@
+(() => {
+  'use strict'
+  const React = window.React
+  const h = React.createElement
+  const { useEffect } = React
+  const PANEL_ID = 'foxy-game'
+
+
+
+  function GameIcon({ size = 18 }) {
+    return h('svg', {
+      width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+      strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+    },
+      h('rect', { x: 3, y: 6, width: 18, height: 12, rx: 4 }),
+      h('path', { d: 'M8 10v4M6 12h4M15.5 11h.01M18 13h.01' }),
+    )
+  }
+
+  function Row({ label, hint, children }) {
+    return h('div', { className: 'fg-row' },
+      h('div', { className: 'fg-label' }, h('span', null, label), hint ? h('small', null, hint) : null),
+      h('div', { className: 'fg-control' }, children),
+    )
+  }
+
+  function Check({ checked, onChange, children }) {
+    return h('label', { className: 'fg-check' },
+      h('input', { type: 'checkbox', checked: Boolean(checked), onChange: (event) => onChange(event.target.checked) }),
+      h('span', null, children),
+    )
+  }
+
+  async function readJson(response) {
+    const text = await response.text()
+    let data = {}
+    try { data = text ? JSON.parse(text) : {} } catch {
+      throw new Error(text ? `非 JSON 响应（HTTP ${response.status}）：${text.slice(0, 180)}` : `空响应（HTTP ${response.status}）`)
+    }
+    if (!response.ok || data.ok === false) throw new Error(data.error || `HTTP ${response.status}`)
+    return data
+  }
+
+  function GamePage() {
+    const [status, setStatus] = React.useState({ loading: true })
+    const [settings, setSettings] = React.useState(null)
+    const [presets, setPresets] = React.useState([])
+    const [windows, setWindows] = React.useState([])
+    const [audioDevices, setAudioDevices] = React.useState([])
+    const [audioBusy, setAudioBusy] = React.useState(false)
+    const [message, setMessage] = React.useState('')
+    const [sayText, setSayText] = React.useState('')
+    const [sayReply, setSayReply] = React.useState('')
+    const [sayBusy, setSayBusy] = React.useState(false)
+    const [memoryWriteValue, setMemoryWriteValue] = React.useState('')
+    const [memoryWriteBusy, setMemoryWriteBusy] = React.useState(false)
+    const [image, setImage] = React.useState('')
+    React.useEffect(() => {
+      const stamp = status.lastCapture?.at
+      setImage(stamp ? '/api/foxy-game/preview?at=' + stamp : '')
+    }, [status.lastCapture?.at])
+    const [nonce, setNonce] = React.useState(0)
+    const dirty = React.useRef(false)
+    const [saving,setSaving] = React.useState(false)
+    const [pending,setPending] = React.useState('')
+    const commandId = React.useRef(0)
+    const changes = React.useRef(0)
+
+    React.useEffect(() => {
+      let alive = true
+      const load = async () => {
+        try {
+          const data = await readJson(await fetch('/api/foxy-game/status', { cache: 'no-store', credentials: 'same-origin' }))
+          if (alive) setStatus({ ...data, loading: false })
+        } catch (error) {
+          if (alive) setStatus({ ok: false, loading: false, error: error.message })
+        }
+      }
+      void load()
+      const unsubscribe = window.observePage('foxy-game', load, 3500)
+      return () => { alive = false; unsubscribe() }
+    }, [nonce])
+
+    const loadAudio = async () => {
+      setAudioBusy(true)
+      try {
+        const data = await readJson(await fetch('/api/foxy-game/audio/devices', { cache: 'no-store', credentials: 'same-origin' }))
+        setAudioDevices(data.devices || [])
+      } catch (error) { setMessage(`麦克风列表：${error.message}`) }
+      finally { setAudioBusy(false) }
+    }
+
+    const loadSettings = async () => {
+      try {
+        const data = await readJson(await fetch('/api/foxy-game/settings', { cache: 'no-store', credentials: 'same-origin' }))
+        setSettings(data.settings)
+        setPresets(data.presets || [])
+        dirty.current = false
+      } catch (error) { setMessage(error.message) }
+    }
+    React.useEffect(() => { void loadSettings() }, [])
+    React.useEffect(() => { void loadAudio() }, [])
+
+    const update = (key, value) => {
+      dirty.current = true
+      changes.current++
+      setSettings((current) => ({ ...(current || {}), [key]: value }))
+    }
+
+    const save = async () => {
+      if (!settings || saving || !dirty.current) return
+      const revision = changes.current
+      setSaving(true)
+      setMessage('保存中…')
+      try {
+        const data = await readJson(await fetch('/api/foxy-game/settings', {
+          method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(settings),
+        }))
+        if (revision === changes.current) {
+          dirty.current = false
+          setSettings(data.settings)
+          setMessage('已保存')
+        } else setMessage('仍有新的改动未保存')
+        setPresets(data.presets || [])
+        setNonce((value) => value + 1)
+      } catch (error) { setMessage(error.message) }
+      finally { setSaving(false) }
+    }
+
+    const writeMemory = async () => {
+      if (!memoryWriteValue.trim() || dirty.current || !settings?.memoryWriteEnabled || memoryWriteBusy) return
+      setMemoryWriteBusy(true)
+      setMessage('写入内存…')
+      try {
+        const data = await readJson(await fetch('/api/foxy-game/memory/write', {
+          method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ value: memoryWriteValue.trim() }),
+        }))
+        setMessage(`已写入：${data.oldValue} → ${data.value}`)
+        setMemoryWriteValue('')
+      } catch (error) { setMessage(`写入失败：${error.message}`) }
+      finally { setMemoryWriteBusy(false) }
+    }
+
+    const say = async () => {
+      const text = sayText.trim()
+      if (!text) return
+      if (dirty.current) return setMessage('请先保存设置')
+      setSayBusy(true)
+      setSayReply('')
+      try {
+        const data = await readJson(await fetch('/api/foxy-game/say', {
+          method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ text }),
+        }))
+        setSayReply(data.reply || '（没有回复）')
+        setSayText('')
+      } catch (error) { setSayReply(`失败：${error.message}`) }
+      finally { setSayBusy(false) }
+    }
+
+    const action = async (path, body) => {
+      if (dirty.current && !path.endsWith('/stop')) return setMessage('配置有改动，请先保存再执行')
+      if (pending && !path.endsWith('/stop')) return
+      const token = ++commandId.current
+      setPending(path)
+      setMessage('执行中…')
+      try {
+        const data = await readJson(await fetch(path, {
+          method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body || {}),
+        }))
+        if (commandId.current !== token) return
+        setMessage(data.cancelled ? '已取消' : data.skipped ? '画面未变化，已跳过' : '完成')
+        setNonce((value) => value + 1)
+      } catch (error) { if (commandId.current === token) setMessage(error.message) }
+      finally { if (commandId.current === token) setPending('') }
+    }
+
+    const refreshWindows = async () => {
+      setMessage('读取窗口…')
+      try {
+        const data = await readJson(await fetch('/api/foxy-game/windows', { cache: 'no-store', credentials: 'same-origin' }))
+        setWindows(data.windows || [])
+        setMessage(`找到 ${data.windows?.length || 0} 个窗口`)
+      } catch (error) { setMessage(error.message) }
+    }
+
+    React.useEffect(() => {
+      if (dirty.current || !settings?.windowHwnd) return
+      const current = windows.find((item) => Number(item.hwnd) === Number(settings.windowHwnd))
+      if (current && current.pid === settings.windowPid && current.title !== settings.windowTitle) {
+        setSettings((value) => ({ ...(value || {}), windowTitle: current.title }))
+      }
+    }, [windows, settings?.windowHwnd])
+
+    const [tab, setTab] = React.useState('窗口与截图')
+    const currentWindow = windows.find((item) => Number(item.hwnd) === Number(settings?.windowHwnd) && item.pid === settings?.windowPid)
+    const watching = Boolean(status.watching)
+    const statusTone = watching || status.running ? 'is-live' : status.ok ? 'is-ready' : 'is-bad'
+    const last = status.lastDecision
+    const active = watching || status.running
+    const waiting = !!pending || !!status.busy || saving
+    const needsWindow = settings?.mode !== 'memory' && settings?.memorySource !== 'test-http'
+    const hasTarget = settings?.windowHwnd && settings.windowPid && (!windows.length || currentWindow)
+    const tip = !settings ? '' : dirty.current ? (active ? '保存改动会结束当前任务' : '设置尚未保存')
+      : needsWindow && !hasTarget ? '先扫描并选择游戏窗口，再保存'
+      : needsWindow && !settings.visionApiKeySet ? '请在「视觉模型」填写支持图片的模型和密钥'
+      : !settings.enabled ? '勾选「启用陪伴」并保存，即可开始持续观察' : ''
+    const modeLabel = {screen:'游戏画面',memory:'结构化状态',hybrid:'画面与状态'}[settings?.mode] || '等待设置'
+
+    return h('section', { className: 'fg-page' },
+      h('style', null, CSS),
+      h('header', { className: 'fg-header' },
+        h('div', null,
+          h('div', { className: 'fg-kicker' }, ''),
+          h('h1', null, '游戏陪伴'),
+          h('p', null, '选择窗口后可单次观察或持续陪伴。按 F12 停止循环。'),
+        ),
+        h('div', { className: 'fg-actions' },
+          h('span', { className: `fg-state ${statusTone}` }, watching ? '陪伴中' : status.running ? '循环中' : status.loading ? '读取中' : '空闲'),
+          h(Check, {checked:settings?.enabled, onChange:v=>update('enabled',v)},'启用陪伴'),
+          h('button', { className: 'fg-btn is-primary', onClick: save, disabled: saving || !dirty.current }, saving ? '保存中…' : dirty.current ? '保存改动' : '已保存'),
+        ),
+      ),
+      status.error ? h('div', { className: 'fg-error' }, status.error) : null,
+      h('div', { className: 'fg-summary' },
+        h('div', null, h('span', null, '窗口'), h('strong', null, settings?.windowTitle || currentWindow?.title || '未选择'), h('small', null, settings?.windowPid ? '进程 ' + settings.windowPid : '请扫描窗口')),
+        h('div', null, h('span', null, '模式'), h('strong', null, modeLabel), h('small', null, watching || !settings?.autoPlay ? '只观察' : settings?.actionMode === 'background' ? '后台输入' : settings?.actionMode === 'foreground' ? '前台输入' : '只观察')),
+        h('div', null, h('span', null, '本轮'), h('strong', null, status.steps || 0), h('small', null, last?.analysis ? last.analysis.slice(0, 52) : '还没有观察')),
+      ),
+      h('div', { className: 'fg-toolbar' },
+        h('button', { className:'fg-btn', disabled:waiting, onClick:()=>action('/api/foxy-game/capture') }, '截一张'),
+        h('button', { className:'fg-btn', disabled:waiting || active, onClick:()=>action('/api/foxy-game/observe',{force:true}) }, '观察一次'),
+        !active && h('button', { className:'fg-btn is-primary', disabled:waiting, onClick:()=>action('/api/foxy-game/watch/start') }, '开始陪伴'),
+        !active && h('button', { className:'fg-btn', disabled:waiting, onClick:()=>action('/api/foxy-game/start') }, settings?.autoPlay && settings?.actionMode !== 'none' ? '启动自动操作' : '开始循环'),
+        (active || waiting || status.voice?.running || sayBusy) && h('button', { className:'fg-btn danger', onClick:()=>action('/api/foxy-game/stop') }, '停止'),
+        h('span', { className:'fg-message',role:'status' }, waiting ? '处理中…' : message || tip),
+      ),
+      (status.lastError || (tip && message)) && h('p',{className:'fg-guidance'},status.lastError || tip),
+      h('div', { className: 'workspace-tabs' },
+        ...['窗口与截图', '视觉模型', '动作与安全', '语音与悬浮字幕'].map(label =>
+          h('button', { key: label, 'aria-pressed': tab === label, onClick: () => setTab(label) }, label)),
+      ),
+      h('div', { className: 'fg-grid' },
+        h('div', { className: 'fg-column' },
+          tab === '窗口与截图' && section('窗口与截图',
+            h(Row, { label: '游戏窗口', hint: '只读取所选窗口的内容区' },
+              h('select', {
+                value: settings?.windowPid && (!windows.length || currentWindow) ? settings.windowHwnd : 0,
+                onChange: (event) => {
+                  const value = Number(event.target.value)
+                  const found = windows.find((item) => Number(item.hwnd) === value)
+                  update('windowHwnd', value)
+                  update('windowPid', found?.pid || 0)
+                  update('windowTitle', found?.title || '')
+                  setImage('')
+                },
+              },
+                h('option', { value: 0 }, windows.length ? '选择窗口…' : '先点“扫描窗口”'),
+                settings?.windowPid && !windows.some(item => Number(item.hwnd) === Number(settings.windowHwnd)) && h('option', { value:settings.windowHwnd, disabled:true }, (settings.windowTitle || '已保存窗口') + ' · 待刷新'),
+                windows.map((item) => h('option', { key: item.hwnd, value: item.hwnd }, `${item.title}  ·  ${item.process}`)),
+              ),
+              h('button', { className: 'fg-btn', onClick: refreshWindows }, '扫描窗口'),
+            ),
+            h(Row, { label: '截图间隔', hint: '毫秒；自动循环的最小间隔' },
+              h('input', { type: 'number', min: 300, max: 60000, step: 100, value: settings?.captureIntervalMs || 1500, onChange: (e) => update('captureIntervalMs', Number(e.target.value)) }),
+            ),
+            h(Row, { label: '屏幕陪伴间隔', hint: '只看屏幕、不操作；聊天时使用最近一次观察' },
+              h('input', { type: 'number', min: 3000, max: 300000, step: 1000, value: settings?.watchIntervalMs || 20000, onChange: (e) => update('watchIntervalMs', Number(e.target.value)) }),
+            ),
+            h(Row, { label: '缩放宽度', hint: '越小越省 token；默认 1280' },
+              h('input', { type: 'number', min: 320, max: 3840, value: settings?.maxWidth || 1280, onChange: (e) => update('maxWidth', Number(e.target.value)) }),
+            ),
+            h(Row, { label: 'JPEG 质量' },
+              h('input', { type: 'number', min: 30, max: 95, value: settings?.jpegQuality || 65, onChange: (e) => update('jpegQuality', Number(e.target.value)) }),
+            ),
+            h(Row, { label: '跳过未变化', hint: '整图哈希相同就不请求模型' },
+              h(Check, { checked: settings?.skipUnchanged, onChange: (v) => update('skipUnchanged', v) }, '开启跳帧'),
+            ),
+            h(Row, { label: '截图方式', hint: '屏幕区域与黑屏回退仅在游戏位于前台时可用，注意遮挡' },
+              h('select', { value: settings?.captureMethod || 'auto', onChange: (e) => update('captureMethod', e.target.value) },
+                h('option', { value: 'auto' }, '自动（PrintWindow，黑屏回退）'),
+                h('option', { value: 'printwindow' }, 'PrintWindow（窗口内容）'),
+                h('option', { value: 'screen' }, '屏幕区域（DirectX 兼容）'),
+              ),
+            ),
+            h(Row, { label: 'FFmpeg', hint: '留空使用系统 PATH，用于变化裁剪和麦克风' },
+              h('input', { value: settings?.ffmpegPath || '', placeholder: 'ffmpeg', onChange: e => update('ffmpegPath', e.target.value) }),
+            ),
+            h(Row, { label: '只截变化区域', hint: '实验：ffmpeg 对比上一帧，只把变化块送模型' },
+              h(Check, { checked: settings?.cropChanges, onChange: (v) => update('cropChanges', v) }, '开启变化裁剪'),
+            ),
+            h(Row, { label: '裁剪区域', hint: '填 x,y,宽,高，原点为游戏内容区左上角' },
+              h('input', { value: settings?.captureRegion || '', placeholder: '例如 0,80,1280,720', onChange: (e) => update('captureRegion', e.target.value) }),
+            ),
+          ),
+          tab === '视觉模型' && section('视觉模型',
+            h(Row, { label: '接口地址', hint: 'OpenAI 兼容 /chat/completions' },
+              h('input', { value: settings?.visionBaseUrl || '', onChange: (e) => update('visionBaseUrl', e.target.value) }),
+            ),
+            h(Row, { label: '模型' },
+              h('input', { value: settings?.visionModel || '', placeholder: '支持图片输入的模型', onChange: (e) => update('visionModel', e.target.value) }),
+            ),
+            h(Row, { label: 'API Key', hint: settings?.visionApiKeySet ? '已保存；留空表示不修改' : '只存在本机' },
+              h('input', { type: 'password', value: settings?.visionApiKey || '', placeholder: settings?.visionApiKeySet ? '已保存，留空不修改' : 'sk-…', onChange: (e) => update('visionApiKey', e.target.value) }),
+            ),
+            h(Row, { label: '感知模式' },
+              h('select', { value: settings?.mode || 'screen', onChange: (e) => update('mode', e.target.value) },
+                h('option', { value: 'screen' }, '屏幕识别'),
+                h('option', { value: 'hybrid' }, '屏幕 + 结构化状态'),
+                h('option', { value: 'memory' }, '结构化状态（内存）'),
+              ),
+            ),
+            h(Row, { label: '额外提示', hint: '告诉模型这游戏的规则/目标' },
+              h('textarea', { rows: 3, value: settings?.visionPrompt || '', onChange: (e) => update('visionPrompt', e.target.value) }),
+            ),
+          ),
+          tab === '动作与安全' && section('动作与安全',
+            h(Row, { label: '输入方式' },
+              h('select', { value: settings?.actionMode || 'background', onChange: (e) => update('actionMode', e.target.value) },
+                h('option', { value: 'background' }, '后台 SendMessage（不抢前台）'),
+                h('option', { value: 'foreground' }, '前台输入（仅目标游戏置前时）'),
+                h('option', { value: 'none' }, '只观察，不操作'),
+              ),
+            ),
+            h(Row, { label: '自动操作', hint: '仅自动循环会操作窗口。观察一次和屏幕陪伴始终只读。' },
+              h(Check, { checked: settings?.autoPlay, onChange: (v) => update('autoPlay', v) }, '允许执行模型建议的操作'),
+            ),
+            h(Row, { label: '每分钟上限' },
+              h('input', { type: 'number', min: 1, max: 120, value: settings?.maxStepsPerMinute || 20, onChange: (e) => update('maxStepsPerMinute', Number(e.target.value)) }),
+            ),
+            h(Row, { label: '紧急停止', hint: '循环运行时全局生效，不需要切回页面' },
+              h('span', { className: 'fg-message' }, 'F12'),
+            ),
+            h(Row, { label: '结构化状态源', hint: '自测游戏用 test-http；process 为进程内存（默认只读）' },
+              h('select', { value: settings?.memorySource || 'none', onChange: (e) => update('memorySource', e.target.value) },
+                h('option', { value: 'none' }, '不读取'),
+                h('option', { value: 'test-http' }, 'HTTP 自测游戏'),
+                h('option', { value: 'process' }, '进程内存（实验，默认只读）'),
+              ),
+              settings?.memorySource === 'test-http' && h('input', { value: settings?.memoryUrl || '', placeholder: 'http://127.0.0.1:8787', onChange: (e) => update('memoryUrl', e.target.value) }),
+            ),
+            settings?.memorySource === 'process' ? h(Row, { label: '目标进程', hint: '进程名或 PID；地址/偏移为十六进制' },
+              h('input', { value: settings?.memoryProcess || '', placeholder: 'game.exe', onChange: (e) => update('memoryProcess', e.target.value) }),
+              h('input', { value: settings?.memoryPid || '', placeholder: 'PID（可选）', onChange: (e) => update('memoryPid', e.target.value) }),
+            ) : null,
+            settings?.memorySource === 'process' ? h(Row, { label: '模块与地址', hint: '地址优先；否则模块基址 + 偏移' },
+              h('input', { value: settings?.memoryModule || '', placeholder: '模块名（可选）', onChange: (e) => update('memoryModule', e.target.value) }),
+              h('input', { value: settings?.memoryAddress || '', placeholder: '绝对地址 0x...', onChange: (e) => update('memoryAddress', e.target.value) }),
+              h('input', { value: settings?.memoryOffset || '', placeholder: '偏移 0x...', onChange: (e) => update('memoryOffset', e.target.value) }),
+              h('input', { value: settings?.memoryPointerOffsets || '', placeholder: '指针偏移 0x10,0x20', onChange: (e) => update('memoryPointerOffsets', e.target.value) }),
+              h('select', { value: settings?.memoryType || 'int32', onChange: (e) => update('memoryType', e.target.value) },
+                h('option', { value: 'int32' }, 'int32'),
+                h('option', { value: 'uint32' }, 'uint32'),
+                h('option', { value: 'int64' }, 'int64'),
+                h('option', { value: 'float' }, 'float'),
+                h('option', { value: 'double' }, 'double'),
+              ),
+            ) : null,
+            settings?.memorySource === 'process' ? h(Row, { label: '内存写入', hint: '只写当前地址；必须手动开启，插件不会让模型自动写' },
+              h(Check, {
+                checked: settings?.memoryWriteEnabled,
+                onChange: (v) => {
+                  if (v && !window.confirm('允许写入进程内存？只建议在自己的单机/测试进程上使用，写错地址可能导致游戏或系统崩溃。')) return
+                  update('memoryWriteEnabled', v)
+                },
+              }, '允许写入（危险）'),
+              h('div', { style: { display: 'flex', gap: '8px' } },
+                h('input', {
+                  value: memoryWriteValue,
+                  placeholder: '要写入的值',
+                  onChange: (e) => setMemoryWriteValue(e.target.value),
+                  onKeyDown: (e) => { if (!e.nativeEvent.isComposing && e.keyCode !== 229 && e.key === 'Enter') { e.preventDefault(); void writeMemory() } },
+                }),
+                h('button', {
+                  className: 'fg-btn',
+                  style: { minWidth: '76px', whiteSpace: 'nowrap' },
+                  disabled: dirty.current || memoryWriteBusy || !settings?.memoryWriteEnabled || !memoryWriteValue.trim(),
+                  onClick: () => void writeMemory(),
+                }, memoryWriteBusy ? '写入中…' : '写入'),
+              ),
+            ) : null,
+          ),
+          tab === '语音与悬浮字幕' && section('语音与悬浮字幕',
+            h(Row, { label: '角色预设', hint: '参与视觉/语音回复的系统提示；来自 data/home/foxy/presets' },
+              h('select', { value: settings?.personaPresetId || 'foxy3', onChange: (e) => update('personaPresetId', e.target.value) },
+                presets.length
+                  ? presets.map((item) => h('option', { key: item.id, value: item.id }, item.label || item.id))
+                  : h('option', { value: 'foxy3' }, 'foxy3'),
+              ),
+            ),
+            h(Row, { label: '语音输入与播报' },
+              h(Check, { checked: settings?.voiceEnabled, onChange: (v) => update('voiceEnabled', v) }, '按住说话并播报回复'),
+            ),
+            h(Row, { label: '文字对 Foxy 说', hint: '不想开麦时直接用文字测试人设、游戏上下文和回复' },
+              h('div', { style: { display: 'grid', gap: '8px' } },
+                h('div', { style: { display: 'flex', gap: '8px' } },
+                  h('input', {
+                    value: sayText,
+                    placeholder: '例如：我现在该往哪走？',
+                    onChange: (e) => setSayText(e.target.value),
+                    onKeyDown: (e) => { if (!e.nativeEvent.isComposing && e.keyCode !== 229 && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void say() } },
+                  }),
+                  h('button', {
+                    className: 'fg-btn is-primary',
+                    style: { minWidth: '76px', whiteSpace: 'nowrap' },
+                    disabled: sayBusy || !sayText.trim(),
+                    onClick: () => void say(),
+                  }, sayBusy ? '思考中…' : '发送'),
+                ),
+                sayReply ? h('small', { style: { padding: '8px 10px', borderRadius: '8px', background: 'rgba(255,255,255,.06)', color: 'var(--foxy-text-1, #eee)', whiteSpace: 'pre-wrap' } }, sayReply) : null,
+              ),
+            ),
+            h(window.SpeechCheck, { platform:'game', dirty:dirty.current }),
+            h(Row, { label: '离线识别', hint: '自动模式优先使用本机 SenseVoice 模型，找不到模型文件时使用 Windows 中文识别' },
+              h('select', { value:settings?.sttProvider || 'auto', onChange:e=>update('sttProvider',e.target.value) },
+                h('option',{value:'auto'},'自动选择'),
+                h('option',{value:'windows'},'Windows 中文'),
+                h('option',{value:'sensevoice'},'SenseVoice'))),
+            settings?.sttProvider !== 'windows' && h(Row, { label: 'Python 路径' },
+              h('input', { value:settings?.pythonPath || '', placeholder:'python', onChange:e=>update('pythonPath',e.target.value) })),
+            settings?.sttProvider !== 'windows' && h(Row, { label: 'SenseVoice 模型目录', hint:'包含 model.int8.onnx 和 tokens.txt' },
+              h('input', { value:settings?.sttModelDir || '', placeholder:'默认模型目录', onChange:e=>update('sttModelDir',e.target.value) })),
+            h(Row, { label: '按住说话键', hint:'F12 已保留给紧急停止' },
+              h('input', { value: settings?.pttKey || 'F8', onChange: (e) => update('pttKey', e.target.value) }),
+            ),
+            h(Row, { label: '麦克风设备', hint: '来自 ffmpeg dshow；没有就点刷新' },
+              h('div', { style: { display: 'flex', gap: '8px' } },
+                h('select', { value: settings?.micDevice || '', onChange: (e) => update('micDevice', e.target.value) },
+                  h('option', { value: '' }, audioDevices.length ? '选择麦克风…' : '未发现麦克风'),
+                  settings?.micDevice && !audioDevices.includes(settings.micDevice)
+                    ? h('option', { value: settings.micDevice }, settings.micDevice)
+                    : null,
+                  audioDevices.map((name) => h('option', { key: name, value: name }, name)),
+                ),
+                h('button', { className: 'fg-btn', type: 'button', disabled: audioBusy, onClick: () => void loadAudio() }, audioBusy ? '刷新中' : '刷新'),
+              ),
+            ),
+            h(Row, { label: '静音门限', hint: '平均音量低于该 dB 的录音直接跳过，避免把环境噪声转成文字' },
+              h('input', { type: 'number', value: settings?.pttMinVolumeDb ?? -45, onChange: (e) => update('pttMinVolumeDb', Number(e.target.value)) }),
+            ),
+            h(Row, { label: 'TTS' },
+              h('select', { value: settings?.ttsProvider || 'sapi', onChange: (e) => update('ttsProvider', e.target.value) },
+                h('option', { value: 'sapi' }, 'Windows SAPI'),
+                h('option', { value: 'gpt-sovits' }, 'GPT-SoVITS（本地 Foxy 音色）'),
+                h('option', { value: 'none' }, '仅字幕（不发声）'),
+              ),
+            ),
+            settings?.ttsProvider === 'gpt-sovits' ? h(React.Fragment, null,
+              h(Row, { label: 'TTS 地址', hint: 'api_v2.py 默认 9880；需要先启动服务' },
+                h('input', { value: settings?.ttsBaseUrl || 'http://127.0.0.1:9880', onChange: (e) => update('ttsBaseUrl', e.target.value) }),
+              ),
+              h(Row, { label: '参考音频', hint: '3–8 秒干净人声；路径用正斜杠也可以' },
+                h('input', { value: settings?.ttsRefAudio || '', placeholder: 'D:/…/foxy_0001.wav', onChange: (e) => update('ttsRefAudio', e.target.value) }),
+              ),
+              h(Row, { label: '参考文本', hint: '必须和参考音频逐字一致' },
+                h('textarea', { rows: 2, value: settings?.ttsPromptText || '', onChange: (e) => update('ttsPromptText', e.target.value) }),
+              ),
+              h(Row, { label: '语言' },
+                h('div', { style: { display: 'flex', gap: '8px' } },
+                  h('input', { value: settings?.ttsTextLang || 'zh', onChange: (e) => update('ttsTextLang', e.target.value), placeholder: 'text zh' }),
+                  h('input', { value: settings?.ttsPromptLang || 'zh', onChange: (e) => update('ttsPromptLang', e.target.value), placeholder: 'prompt zh' }),
+                ),
+              ),
+              h(Row, { label: '失败回退', hint: 'GPT-SoVITS 不可用时回退 Windows SAPI' },
+                h(Check, { checked: settings?.ttsFallback !== false, onChange: (v) => update('ttsFallback', v) }, '允许回退'),
+              ),
+            ) : null,
+            h(Row, { label: '悬浮字幕' },
+              h(Check, { checked: settings?.overlayEnabled, onChange: (v) => update('overlayEnabled', v) }, '显示置顶字幕'),
+            ),
+          ),
+          dirty.current && h('div', { className: 'fg-save' },
+            h('button', { className: 'fg-btn is-primary', onClick: save, disabled: !settings || saving }, '保存设置'),
+            h('span', null, '保存配置会停止运行中的任务'),
+          ),
+        ),
+        h('div', { className: 'fg-column' },
+          h('div', { className: 'fg-card' },
+            h('div', { className: 'fg-card-head' }, h('h2', null, '画面预览'), h('small', null, image ? [status.lastCapture?.captureMethod, status.lastCapture?.width + ' × ' + status.lastCapture?.height].join(' · ') : '点“截一张”')),
+            image ? h('img', { className: 'fg-image', src: image, alt: 'game capture' }) : h('div', { className: 'fg-placeholder' }, '还没有截图'),
+            last ? h('div', { className: 'fg-last' },
+              h('b', null, last.actionResult?.skipped ? '观察' : last.action?.type || '观察'),
+              h('span', null, last.analysis || ''),
+              last.say ? h('em', null, `“${last.say}”`) : null,
+            ) : null,
+          ),
+          h('div', { className: 'fg-card' },
+            h('div', { className: 'fg-card-head' }, h('h2', null, '实时日志'), h('small', null, `${status.logs?.length || 0} 条`)),
+            h('div', { className: 'fg-logs' },
+              (status.logs || []).slice().reverse().map((entry, index) => h('div', { className: `fg-log is-${entry.kind}`, key: `${entry.at}-${index}` },
+                h('time', null, new Date(entry.at).toLocaleTimeString()),
+                h('span', null, entry.text),
+                entry.action ? h('code', null, JSON.stringify(entry.action)) : null,
+              )),
+              !status.logs?.length ? h('div', { className: 'fg-placeholder' }, '暂无日志') : null,
+            ),
+          ),
+          h('div', { className: 'fg-card' },
+            h('div', { className: 'fg-card-head' }, h('h2', null, '已知限制'), h('small', null, status.version ? `v${status.version} 预览` : '开发预览')),
+            h('ul', { className: 'fg-list' },
+              h('li', null, '部分 DirectX 独占全屏游戏 PrintWindow 仍黑屏，已尝试屏幕区域回退，但不能保证所有游戏。'),
+              h('li', null, '开启变化裁剪后只发送画面变化的部分，模型可能看不到其他区域。'),
+              h('li', null, '内存读取支持进程与指针链；写入需手动开启并填写值，没有自动找偏移。'),
+              h('li', null, '语音默认关闭。启用后按住配置的快捷键说话，松开后识别。'),
+            ),
+          ),
+        ),
+      ),
+    )
+  }
+
+  function section(title, ...children) {
+    return h('div', { className: 'fg-section' },
+      h('h2', null, title),
+      h('div', { className: 'fg-rows' }, ...children),
+    )
+  }
+
+  const CSS = `
+  .fg-page { --bg:var(--dsw-alias-bg-layer-1,#fff); --soft:var(--dsw-alias-bg-layer-2,#f6f6f4); --text:var(--dsw-alias-label-primary,#1f1e1d); --muted:var(--dsw-alias-label-secondary,#6f6d68); --line:var(--dsw-alias-border-l3,#e6e3dc); --accent:var(--dsw-alias-brand-primary,#d97757); box-sizing:border-box; height:100%; overflow:auto; padding:28px 32px 48px; background:var(--bg); color:var(--text); font:14px/1.55 var(--foxy-font-family-content,system-ui,"Microsoft YaHei",sans-serif); }
+  .fg-page * { box-sizing:border-box; } .fg-page > * { max-width:1180px; margin-left:auto; margin-right:auto; }
+  .fg-header { display:flex; justify-content:space-between; gap:24px; align-items:flex-start; padding-bottom:18px; border-bottom:1px solid var(--line); }
+  .fg-kicker { color:var(--muted); font-size:10px; letter-spacing:.14em; margin-bottom:6px; }
+  .fg-header h1 { margin:0 0 4px; font-size:24px; letter-spacing:-.02em; line-height:1.2; }
+  .fg-header p { margin:0; color:var(--muted); font-size:13px; }
+  .fg-actions { display:flex; align-items:center; gap:10px; }
+  .fg-state { color:var(--muted); font-size:12px; } .fg-state::before { content:""; display:inline-block; width:6px; height:6px; border-radius:50%; margin-right:6px; background:#b8b4aa; vertical-align:1px; }
+  .fg-state.is-live::before { background:#3f9b68; } .fg-state.is-bad::before { background:#c74a45; }
+  .fg-btn { padding:7px 12px; border:1px solid var(--line); border-radius:7px; background:var(--bg); color:var(--text); font:inherit; font-size:12px; cursor:pointer; }
+  .fg-btn:hover { background:var(--soft); } .fg-btn:disabled { opacity:.5; cursor:default; }
+  .fg-btn.is-primary { background:var(--text); color:var(--bg); border-color:var(--text); }
+  .fg-summary { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); margin-top:18px; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  .fg-summary > div { padding:11px 14px; border-right:1px solid var(--line); min-width:0; } .fg-summary > div:last-child { border-right:0; }
+  .fg-summary span,.fg-summary small { display:block; color:var(--muted); font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .fg-summary strong { display:block; margin:3px 0 2px; font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .fg-toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:18px 0; border-bottom:1px solid var(--line); }
+  .fg-message { color:var(--muted); font-size:12px; margin-left:4px; }
+  .fg-grid { display:grid; grid-template-columns:minmax(0,1.2fr) minmax(340px,.8fr); gap:22px; align-items:start; }
+  .fg-column { display:flex; flex-direction:column; gap:18px; min-width:0; }
+  .fg-section { border:1px solid var(--line); border-radius:9px; padding:16px 18px 10px; background:var(--bg); }
+  .fg-section h2,.fg-card h2 { margin:0 0 10px; font-size:14px; }
+  .fg-rows { display:flex; flex-direction:column; }
+  .fg-row { display:grid; grid-template-columns:150px minmax(0,1fr); gap:14px; align-items:start; padding:9px 0; border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent); }
+  .fg-row:first-child { border-top:0; } .fg-label { padding-top:5px; } .fg-label span { display:block; font-size:12px; } .fg-label small { display:block; margin-top:2px; color:var(--muted); font-size:11px; line-height:1.45; }
+  .fg-control { display:flex; flex-direction:column; gap:6px; min-width:0; }
+  .fg-control input:not([type=checkbox]),.fg-control select,.fg-control textarea { width:100%; padding:7px 9px; border:1px solid var(--line); border-radius:7px; background:var(--bg); color:var(--text); font:inherit; font-size:12px; }
+  .fg-control textarea { resize:vertical; } .fg-control input:focus,.fg-control select:focus,.fg-control textarea:focus { outline:2px solid color-mix(in srgb,var(--accent) 28%,transparent); border-color:var(--accent); }
+  .fg-check { display:inline-flex; align-items:center; gap:8px; padding-top:5px; font-size:12px; cursor:pointer; } .fg-check input { width:14px; height:14px; accent-color:var(--accent); }
+  .fg-save { display:flex; align-items:center; gap:12px; padding:16px 0 0; } .fg-save span { color:var(--muted); font-size:11px; }
+  .fg-card { border:1px solid var(--line); border-radius:9px; padding:14px; background:var(--bg); }
+  .fg-card-head { display:flex; justify-content:space-between; align-items:baseline; gap:12px; } .fg-card-head small { color:var(--muted); font-size:11px; }
+  .fg-image { width:100%; margin-top:10px; border-radius:7px; border:1px solid var(--line); display:block; }
+  .fg-placeholder { margin-top:10px; padding:24px 12px; border:1px dashed var(--line); border-radius:7px; color:var(--muted); text-align:center; font-size:12px; }
+  .fg-last { margin-top:10px; padding:10px; border-radius:7px; background:var(--soft); display:flex; flex-direction:column; gap:3px; font-size:12px; }
+  .fg-last b { font-size:11px; color:var(--accent); } .fg-last em { color:var(--muted); }
+  .fg-logs { display:flex; flex-direction:column; gap:2px; max-height:420px; overflow:auto; margin-top:8px; }
+  .fg-log { display:grid; grid-template-columns:64px minmax(0,1fr); gap:8px; padding:6px 2px; border-bottom:1px solid color-mix(in srgb,var(--line) 50%,transparent); font-size:11px; }
+  .fg-log time { color:var(--muted); font-variant-numeric:tabular-nums; } .fg-log span { min-width:0; overflow-wrap:anywhere; } .fg-log code { grid-column:2; color:var(--muted); font-size:10px; overflow-wrap:anywhere; }
+  .fg-log.is-error span { color:#b64a43; } .fg-log.is-say span { color:#3f8f67; } .fg-log.is-voice span { color:#8a6a2f; }
+  .fg-list { margin:4px 0 0; padding-left:17px; color:var(--muted); font-size:12px; line-height:1.7; }
+  .fg-error { margin-top:12px; padding:10px 12px; border:1px solid color-mix(in srgb,#c74a45 40%,var(--line)); border-radius:7px; color:#a33; background:color-mix(in srgb,#c74a45 6%,var(--bg)); font-size:12px; }
+  @media(max-width:900px){.fg-page{padding:20px 16px 32px}.fg-grid{grid-template-columns:1fr}.fg-summary{grid-template-columns:1fr}.fg-summary>div{border-right:0;border-bottom:1px solid var(--line)}.fg-summary>div:last-child{border-bottom:0}.fg-row{grid-template-columns:1fr;gap:4px}}
+  `
+
+  window.__FOXY_CONSOLE__.pages.push({ id: PANEL_ID, label: '游戏', order: 18, Component: GamePage })
+})()

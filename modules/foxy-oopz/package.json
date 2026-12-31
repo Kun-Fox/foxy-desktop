@@ -1,0 +1,12 @@
+{
+  "name": "foxy-oopz",
+  "version": "0.1.22",
+  "type": "module",
+  "license": "MIT",
+  "dependencies": {
+    "agora-rtc-sdk-ng": "^4.23.4",
+    "oopz-sdk": "^0.2.0",
+    "playwright-core": "^1.49.1"
+  },
+  "private": true
+}

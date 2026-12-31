@@ -1,0 +1,7 @@
+{
+  "name": "foxy-game",
+  "version": "0.1.36",
+  "type": "module",
+  "license": "MIT",
+  "private": true
+}

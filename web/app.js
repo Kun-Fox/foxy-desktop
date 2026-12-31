@@ -35,13 +35,59 @@
     node.style.color = isError ? '#e08c86' : '#9aa0aa'
   }
 
+  const drafts = new Map()
+  const sources = { chat:'对话设置', 'foxy-bili':'哔哩哔哩', 'foxy-weibo':'微博', 'foxy-oopz':'OOPZ' }
+  function resizeInput() {
+    const input = $('#chat-input')
+    input.style.height = 'auto'
+    input.style.height = Math.min(160, input.scrollHeight + 2) + 'px'
+  }
+
+  function updateSessions(data) {
+    const select = $('#chat-session')
+    if (state.activeId !== data.activeId) {
+      if (state.activeId) drafts.set(state.activeId, $('#chat-input').value)
+      $('#chat-input').value = drafts.get(data.activeId) || ''
+      resizeInput()
+    }
+    state.activeId = data.activeId
+    state.presetId = data.presetId
+    select.replaceChildren(...data.sessions.map(item => new Option(item.title, item.id)))
+    select.value = state.activeId
+  }
+
+  async function changeSession(body) {
+    if (state.busy || state.switching) return
+    state.switching = true
+    setBusy(false)
+    try {
+      const data = await api('/api/foxy-desktop/chat/session', { method:'POST', body:JSON.stringify(body) })
+      state.messages = data.messages
+      state.settings = data.settings
+      updateSessions(data)
+      updateBadge()
+      renderMessages()
+      setStatus('')
+    } catch (error) {
+      $('#chat-session').value = state.activeId
+      setStatus(error.message, true)
+    } finally {
+      state.switching = false
+      setBusy(false)
+      $('#chat-input').focus()
+    }
+  }
+
   function updateBadge() {
     const badge = $('#model-badge')
     if (!badge) return
     const settings = state.settings
     if (!settings) { badge.textContent = ''; return }
     const keyLabel = settings.hasApiKey ? ('已配置 Key' + (settings.apiKeyFrom ? ' · ' + settings.apiKeyFrom : '')) : '未配置 Key'
-    badge.textContent = settings.model + ' · ' + keyLabel
+    badge.textContent = settings.model
+    badge.title = keyLabel
+    const source = settings.hasApiKey ? ('密钥来自' + (sources[settings.apiKeyFrom] || '本地设置')) : '请配置密钥'
+    $('#chat-meta').textContent = [state.presetId, settings.model, source].filter(Boolean).join('  ·  ')
   }
 
   function renderMessages() {
@@ -58,7 +104,21 @@
     for (const message of state.messages) {
       const row = el('div', 'msg ' + (message.role === 'user' ? 'msg-user' : 'msg-assistant'))
       row.appendChild(el('div', 'msg-avatar', message.role === 'user' ? '你' : 'F'))
-      row.appendChild(el('div', 'msg-bubble', message.content))
+      const block = el('div','msg-block')
+      const copy = el('button','msg-copy','复制')
+      copy.type = 'button'
+      copy.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(message.content)
+          copy.textContent = '已复制'
+          setTimeout(() => { copy.textContent = '复制' }, 1500)
+        } catch { setStatus('复制失败，请选中文字手动复制', true) }
+      }
+      const stamp = message.at ? new Date(message.at).toLocaleTimeString('zh-CN', { hour:'2-digit', minute:'2-digit' }) : ''
+      const meta = el('div', 'msg-meta', stamp)
+      meta.appendChild(copy)
+      block.append(el('div', 'msg-bubble', message.content), meta)
+      row.appendChild(block)
       box.appendChild(row)
     }
     box.scrollTop = box.scrollHeight
@@ -86,18 +146,23 @@
     const button = $('#chat-send-btn')
     const input = $('#chat-input')
     if (button) {
-      button.disabled = state.busy
-      button.textContent = state.busy ? '…' : '发送'
+      button.disabled = Boolean(state.switching)
+      button.textContent = state.busy ? '停止' : '发送'
     }
-    if (input) input.disabled = state.busy
+    for (const node of [input, $('#chat-clear-btn'), $('#chat-new'), $('#chat-session')]) {
+      node.disabled = Boolean(state.busy || state.switching)
+    }
   }
 
   async function loadState() {
     const data = await api('/api/foxy-desktop/chat/state')
+    if (state.switching || state.sending) return
     state.messages = Array.isArray(data.messages) ? data.messages : []
     state.settings = data.settings || null
+    updateSessions(data)
     state.busy = Boolean(data.busy)
     setBusy(state.busy)
+    if (state.busy) setTimeout(() => loadState().catch(error => setStatus(error.message, true)), 1000)
     renderMessages()
     updateBadge()
   }
@@ -119,6 +184,7 @@
   function closeSettings() {
     const panel = $('#settings-panel')
     if (panel) panel.hidden = true
+    $('#settings-api-key').value = ''
   }
 
   async function saveSettings() {
@@ -137,12 +203,14 @@
 
   async function sendMessage() {
     const input = $('#chat-input')
-    if (!input || state.busy) return
+    if (!input || state.busy || state.switching) return
     const text = input.value.trim()
     if (!text) return
     setStatus('')
+    state.sending = true
     state.messages.push({ role: 'user', content: text, at: Date.now() })
     input.value = ''
+    resizeInput()
     renderMessages()
     setBusy(true)
     showTyping()
@@ -150,13 +218,19 @@
       const data = await api('/api/foxy-desktop/chat/send', { method: 'POST', body: JSON.stringify({ text }) })
       if (Array.isArray(data.messages)) state.messages = data.messages
       if (data.settings) state.settings = data.settings
+      updateSessions(data)
       renderMessages()
       updateBadge()
     } catch (error) {
       hideTyping()
+      state.messages.pop()
+      renderMessages()
+      input.value = text
+      resizeInput()
       setStatus(error.message || String(error), true)
     } finally {
       hideTyping()
+      state.sending = false
       setBusy(false)
       if (input) input.focus()
     }
@@ -165,7 +239,9 @@
   async function clearChat() {
     if (state.busy) return
     try {
-      await api('/api/foxy-desktop/chat/clear', { method: 'POST', body: '{}' })
+      if (!state.messages.length || !window.confirm('清空当前对话？其他对话和角色长期记忆会保留。')) return
+      const data = await api('/api/foxy-desktop/chat/clear', { method: 'POST', body: '{}' })
+      updateSessions(data)
       state.messages = []
       renderMessages()
       setStatus('对话已清空')
@@ -176,14 +252,23 @@
   }
 
   function switchTab(tab) {
-    const target = tab === 'console' ? 'console' : 'chat'
+    const target = tab === 'chat' ? 'chat' : 'console'
+    if (tab === 'console') tab = 'core'
+    window.__FOXY_CONSOLE__.active = tab
     for (const button of document.querySelectorAll('.topnav-tab')) {
-      button.classList.toggle('is-active', button.dataset.tab === target)
+      button.classList.toggle('is-active', button.dataset.tab === tab)
+      if (button.dataset.tab === tab) button.setAttribute('aria-current', 'page')
+      else button.removeAttribute('aria-current')
     }
+    if (target === 'console') window.dispatchEvent(new CustomEvent('foxy-page', { detail: tab }))
     for (const view of document.querySelectorAll('.view')) {
       view.classList.toggle('is-active', view.id === 'view-' + target)
     }
     if (target === 'console') mountConsole()
+    else {
+      resizeInput()
+      if (!state.busy && !state.switching) loadState().catch(error => setStatus(error.message,true))
+    }
   }
 
   function mountConsole() {
@@ -197,50 +282,9 @@
       rootNode.appendChild(el('div', 'console-error', 'React 没有加载成功，无法显示控制台。'))
       return
     }
-    const loader = window.__ModuleLoader__
-    const slots = {
-      _items: new Map(),
-      inject(name, callback) {
-        try { callback() } catch (error) { console.error('[console] slot inject failed', name, error) }
-      },
-      register(options, Component) {
-        const key = [options && options.name, (options && (options.id || options.key || options.order)) || ''].join(':')
-        slots._items.set(key, { options: options || {}, Component })
-        return () => slots._items.delete(key)
-      },
-    }
-    const clientCtx = {
-      slots,
-      _disposers: [],
-      effect(fn) {
-        try {
-          const disposer = fn()
-          if (typeof disposer === 'function') clientCtx._disposers.push(disposer)
-        } catch (error) {
-          console.error('[console] effect failed', error)
-        }
-      },
-      foxy: {},
-      get(name) { return name === 'foxy' ? {} : undefined },
-    }
-    for (const id of ['dsh-foxy', 'dsh-foxy-memory', 'dsh-foxy-bili', 'dsh-foxy-weibo', 'dsh-foxy-game', 'dsh-foxy-oopz']) {
-      const reg = loader && loader.regs ? loader.regs.get(id) : null
-      if (!reg) { console.warn('[console] missing plugin client', id); continue }
-      try {
-        const mod = reg.factory((name) => {
-          if (name === 'react') return window.React
-          throw new Error('不支持的模块：' + name)
-        })
-        if (mod && typeof mod.apply === 'function') mod.apply(clientCtx)
-      } catch (error) {
-        console.error('[console] client apply failed', id, error)
-      }
-    }
-    const entries = [...slots._items.values()]
-    const mainEntry = entries.find((entry) => entry.options && entry.options.name === 'main' && entry.options.key === 'dsh-foxy')
-      || entries.find((entry) => entry.options && entry.options.name === 'main')
-    if (!mainEntry) {
-      rootNode.appendChild(el('div', 'console-error', '没有找到主控制台组件（dsh-foxy 客户端未注册）。'))
+    const Main = window.__FOXY_CONSOLE__.Main
+    if (!Main) {
+      rootNode.appendChild(el('div', 'console-error', '无法加载 Foxy 控制台。'))
       return
     }
     class ErrorBoundary extends React.Component {
@@ -255,20 +299,27 @@
       }
     }
     const root = ReactDOM.createRoot(rootNode)
-    root.render(React.createElement(ErrorBoundary, null, React.createElement(mainEntry.Component)))
+    root.render(React.createElement(ErrorBoundary, null, React.createElement(Main)))
   }
 
   document.addEventListener('DOMContentLoaded', () => {
     for (const button of document.querySelectorAll('.topnav-tab')) {
       button.addEventListener('click', () => switchTab(button.dataset.tab))
     }
-    $('#chat-settings-btn').addEventListener('click', openSettings)
+    switchTab('foxy-oopz')
+    $('#chat-settings-btn').addEventListener('click', () => { switchTab('chat'); openSettings() })
     $('#settings-close-btn').addEventListener('click', closeSettings)
     $('#settings-save-btn').addEventListener('click', () => saveSettings().catch((error) => setStatus(error.message || String(error), true)))
     $('#chat-clear-btn').addEventListener('click', clearChat)
-    $('#chat-send-btn').addEventListener('click', sendMessage)
+    $('#chat-new').addEventListener('click', () => changeSession({ create:true }))
+    $('#chat-session').addEventListener('change', e => changeSession({ id:e.target.value }))
+    $('#chat-input').addEventListener('input', resizeInput)
+    $('#chat-send-btn').addEventListener('click', () => {
+      if (!state.busy) return sendMessage()
+      api('/api/foxy-desktop/chat/cancel', { method:'POST', body:'{}' }).catch(error => setStatus(error.message,true))
+    })
     $('#chat-input').addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' && !event.shiftKey) {
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
         event.preventDefault()
         sendMessage()
       }
