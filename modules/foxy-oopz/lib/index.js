@@ -192,7 +192,7 @@ export function apply(ctx, config) {
     if (call !== active) return
     appendTurn(active, { speaker: 'Foxy', text: reply, source: 'llm' })
     if (settings.ttsProvider === 'none') return
-    const audio = await synthesize(ctx, settings, reply)
+    const audio = await synthesize(ctx, settings, reply, active.cancel.signal)
     try {
       if (call !== active) return
       await play(ctx, settings, audio.file, active.session)
@@ -742,7 +742,7 @@ export function apply(ctx, config) {
       }
     }
     if (call.voice?.audio !== true) await joinCurrent()
-    const audio = await synthesize(ctx, settings, body.text || '你好，我是 Foxy。')
+    const audio = await synthesize(ctx, settings, body.text || '你好，我是 Foxy。', active.cancel.signal)
     try {
       checkCall()
       try {

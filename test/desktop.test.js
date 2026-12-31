@@ -65,6 +65,19 @@ test('desktop integration', async t => {
       assert.equal((await api(route)).settings[field], 'roundtrip', name)
     }
   })
+  await t.test('OOPZ keeps Azure keys local and preserves them across blank updates', async () => {
+    const saved = await api('-oopz/settings',{ttsProvider:'azure',azureKey:'test-azure-secret',azurePitch:99})
+    assert.equal(saved.settings.azureKeySet,true)
+    assert.equal(saved.settings.azurePitch,50)
+    assert.equal(JSON.stringify(saved).includes('test-azure-secret'),false)
+    await api('-oopz/settings',{azureKey:'',azureRate:-4})
+    const {settings} = await api('-oopz/status')
+    assert.equal(settings.azureKey,'')
+    assert.equal(settings.azureKeySet,true)
+    assert.equal(settings.ttsProvider,'azure')
+    await api('-oopz/settings',{clearSecrets:true,ttsProvider:'windows-sapi'})
+    assert.equal((await api('-oopz/status')).settings.azureKeySet,false)
+  })
   await t.test('disconnected OOPZ never reports success and login checks need no feed', async () => {
     assert.equal((await api('-oopz/start', {}, 409)).ok, false)
     assert.equal((await api('-oopz/status')).status.connected, false)

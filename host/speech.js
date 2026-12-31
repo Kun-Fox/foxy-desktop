@@ -23,7 +23,7 @@ function modelDir(home, settings) {
 }
 
 function provider(home, settings) {
-  if (settings.sttProvider && settings.sttProvider !== 'auto') return settings.sttProvider
+  if (['windows', 'sensevoice', 'none'].includes(settings.sttProvider)) return settings.sttProvider
   const dir = modelDir(home, settings)
   return ['model.int8.onnx','tokens.txt'].every(name => present(path.join(dir,name))) ? 'sensevoice' : 'windows'
 }

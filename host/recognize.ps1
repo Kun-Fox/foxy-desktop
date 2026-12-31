@@ -15,7 +15,13 @@ try {
   $engine.SetInputToWaveFile($File)
   $words = [System.Collections.Generic.List[string]]::new()
   for ($i = 0; $i -lt 30; $i++) {
-    $result = $engine.Recognize([TimeSpan]::FromSeconds(4))
+    try {
+      $result = $engine.Recognize([TimeSpan]::FromSeconds(4))
+    } catch [System.InvalidOperationException] {
+      # SAPI detaches the WAV input when the last phrase reaches EOF.
+      if ($i -gt 0 -and $engine.AudioState -eq 'Stopped') { break }
+      throw
+    }
     if (-not $result) { break }
     if ($result.Text) { $words.Add($result.Text) }
   }

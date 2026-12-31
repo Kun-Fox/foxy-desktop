@@ -1,3 +1,4 @@
+import { azureAudio } from './azure.js'
 import speech from '../../../host/speech.js'
 import { mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join as joinPath } from 'node:path'
@@ -122,10 +123,19 @@ async function windowsSapi(text, voice = '') {
   }
 }
 
-export async function synthesize(ctx, settings, text, sessionId = 'foxy-oopz') {
+export async function synthesize(ctx, settings, text, signal) {
   const value = String(text || '').trim()
   if (!value) throw new Error('TTS text is empty')
   if (settings.ttsProvider === 'none') throw new Error('TTS is disabled')
+  if (settings.ttsProvider === 'azure') {
+    const data = await azureAudio(settings, value, signal)
+    const file = tempFile('wav')
+    try { writeFileSync(file, data) } catch (error) {
+      try { unlinkSync(file) } catch {}
+      throw error
+    }
+    return { file, mediaType: 'audio/wav', provider: 'azure' }
+  }
   if (settings.ttsProvider === 'windows-sapi') {
     return await windowsSapi(value, settings.ttsVoice)
   }

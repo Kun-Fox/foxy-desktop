@@ -31,6 +31,7 @@ test('automatic local speech recognition chooses only an available model and pre
   fs.writeFileSync(path.join(root,'model.int8.onnx'),'test')
   assert.equal(speech.provider(root,config),'sensevoice')
   assert.equal(speech.provider(root,{...config,sttProvider:'windows'}),'windows')
+  assert.equal(speech.provider(root,{...config,sttProvider:'legacy'}),speech.provider(root,{...config,sttProvider:'auto'}))
   assert.equal(speech.provider(root,{...config,sttProvider:'none'}),'none')
 })
 

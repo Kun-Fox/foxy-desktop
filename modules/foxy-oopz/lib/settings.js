@@ -40,6 +40,16 @@ export const DEFAULTS = {
   vadThreshold: 0.008,
   ttsProvider: 'windows-sapi',
   ttsVoice: 'Maia',
+  azureRegion: 'eastasia',
+  azureKey: '',
+  azureVoice: 'zh-CN-XiaomoNeural',
+  azureRole: '',
+  azureStyle: 'cheerful',
+  azureAutoEmotion: true,
+  azureDegree: 1.1,
+  azurePitch: 10,
+  azureRate: 0,
+  azureVolume: 0,
   gptSovitsUrl: 'http://127.0.0.1:9880',
   gptSovitsModel: 'default',
   edgeTtsCommand: 'edge-tts',
@@ -57,9 +67,9 @@ export const DEFAULTS = {
   systemPrompt: '',
 }
 
-const BOOLEAN_KEYS = new Set(['enabled', 'replyEnabled', 'voiceEnabled', 'voiceOnly', 'autoJoinVoice', 'autoStartSidecar', 'enableMemory', 'debug'])
+const BOOLEAN_KEYS = new Set(['azureAutoEmotion', 'enabled', 'replyEnabled', 'voiceEnabled', 'voiceOnly', 'autoJoinVoice', 'autoStartSidecar', 'enableMemory', 'debug'])
 const NUMBER_KEYS = new Set(['maxCallMinutes', 'vadSilenceMs', 'vadMinSpeechMs', 'vadMaxUtteranceMs', 'vadThreshold'])
-const SECRET_KEYS = new Set(['jwtToken', 'privateKey', 'llmApiKey'])
+const SECRET_KEYS = new Set(['jwtToken', 'privateKey', 'llmApiKey', 'azureKey'])
 
 export function normalizeSettings(input = {}) {
   const next = { ...DEFAULTS, ...(input || {}) }
@@ -81,9 +91,18 @@ export function normalizeSettings(input = {}) {
   next.vadMinSpeechMs = Math.max(150, Math.min(3000, Number(next.vadMinSpeechMs) || 300))
   next.vadMaxUtteranceMs = Math.max(3000, Math.min(60000, Number(next.vadMaxUtteranceMs) || 15000))
   next.vadThreshold = Math.max(0.001, Math.min(0.1, Number(next.vadThreshold) || 0.008))
-  next.ttsProvider = ['windows-sapi', 'edge-tts', 'gpt-sovits', 'none'].includes(next.ttsProvider)
+  next.ttsProvider = ['windows-sapi', 'azure', 'edge-tts', 'gpt-sovits', 'none'].includes(next.ttsProvider)
     ? next.ttsProvider
     : 'windows-sapi'
+  for (const key of ['azureRegion','azureVoice','azureRole','azureStyle','azureKey']) {
+    next[key] = String(next[key] || '').trim() || DEFAULTS[key]
+  }
+  next.azureRegion = next.azureRegion.toLowerCase()
+  for (const key of ['azureDegree','azureRate','azurePitch','azureVolume']) {
+    const [min,max] = key === 'azureDegree' ? [0.5,2] : [-50,50]
+    const value = Number(next[key])
+    next[key] = Number.isFinite(value) ? Math.max(min,Math.min(max,value)) : DEFAULTS[key]
+  }
   next.llmBaseUrl = String(next.llmBaseUrl || DEFAULTS.llmBaseUrl).trim().replace(/\/+$/, '')
   next.llmModel = String(next.llmModel || DEFAULTS.llmModel).trim()
   next.sidecarUrl = String(next.sidecarUrl || DEFAULTS.sidecarUrl).trim().replace(/\/+$/, '')
@@ -103,13 +122,13 @@ export function saveSettings(patch = {}) {
   const next = { ...current }
   for (const [key, value] of Object.entries(patch || {})) {
     if (!(key in DEFAULTS)) continue
-    if (SECRET_KEYS.has(key) && !value) continue
+    if (SECRET_KEYS.has(key) && !String(value || '').trim()) continue
     next[key] = value
   }
   if (patch?.clearSecrets === true || patch?.clearAccount === true) {
     next.jwtToken = ''
     next.privateKey = ''
-    if (patch.clearSecrets === true) next.llmApiKey = ''
+    if (patch.clearSecrets === true) { next.llmApiKey = ''; next.azureKey = '' }
   }
   const normalized = normalizeSettings(next)
   mkdirSync(dirname(settingsPath()), { recursive: true })
@@ -122,6 +141,7 @@ export function publicSettings(settings = loadSettings()) {
   for (const key of SECRET_KEYS) out[key] = ''
   out.jwtTokenSet = !!settings.jwtToken
   out.privateKeySet = !!settings.privateKey
+  out.azureKeySet = !!settings.azureKey
   out.llmApiKeySet = !!settings.llmApiKey
   return out
 }
