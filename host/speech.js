@@ -3,6 +3,7 @@ const { execFile } = require('node:child_process')
 const { promisify } = require('node:util')
 const fs = require('node:fs')
 const path = require('node:path')
+const local = require('./local-speech')
 const execute = promisify(execFile)
 
 function present(file) {
@@ -40,11 +41,44 @@ async function recognizeWindows(wav, signal) {
   }
 }
 
+function pythonOf(settings) {
+  return settings.pythonPath || settings.sttPython || process.env.PYTHON || 'python'
+}
+
+function warm(settings) {
+  const home=process.env.FOXY_HOME
+  if (provider(home,settings)==='sensevoice') {
+    return local.request(modelDir(home,settings),pythonOf(settings),{op:'warm'})
+  }
+}
+
+async function recognize(settings,wav,signal) {
+  const home=process.env.FOXY_HOME
+  const selected=provider(home,settings)
+  if (selected==='none') throw Error('语音识别已关闭')
+  if (selected==='sensevoice') {
+    try {
+      return await local.recognize(home,modelDir(home,settings),pythonOf(settings),wav,!!settings.voiceprintEnabled,signal)
+    } catch (error) {
+      if (signal?.aborted || Buffer.isBuffer(wav) || settings.sttProvider==='sensevoice') throw error
+      const result=await module.exports.recognizeWindows(wav,signal)
+      return {...result,provider:'Windows（SenseVoice 异常回退）'}
+    }
+  }
+  return module.exports.recognizeWindows(wav,signal)
+}
+
+function settingsFor(home,platform) {
+  try {return JSON.parse(fs.readFileSync(path.join(home,'foxy-'+platform,'settings.json'),'utf8'))} catch {return {}}
+}
+
+async function manage(home,platform,body) {
+  const settings=settingsFor(home,platform)
+  return local.manage(home,modelDir(home,settings),pythonOf(settings),body)
+}
+
 async function checkSpeech(home, platform) {
-  let settings = {}
-  try {
-    settings = JSON.parse(fs.readFileSync(path.join(home, 'foxy-' + platform, 'settings.json'), 'utf8'))
-  } catch {}
+  const settings=settingsFor(home,platform)
   const model = modelDir(home, settings)
   const selected = provider(home, settings)
   const python = settings.pythonPath || settings.sttPython || process.env.PYTHON || 'python'
@@ -53,13 +87,13 @@ async function checkSpeech(home, platform) {
   if (selected !== 'none') {
     const [audio, recognizer] = await Promise.all([
       probe(ffmpeg,['-version']),
-      selected === 'windows' ? probe('powershell.exe',[...speechArgs,'-Check']) : probe(python,['-B','-c','import sherpa_onnx']),
+      selected === 'windows' ? probe('powershell.exe',[...speechArgs,'-Check']) : probe(python,['-B','-c','import sherpa_onnx,numpy']),
     ])
     checks.push({label:'FFmpeg', ok:audio})
     if (selected === 'windows') checks.push({label:'Windows 中文离线识别', ok:recognizer})
     else checks.push(
-      {label:'Python 与 sherpa-onnx', ok:recognizer},
-      ...['model.int8.onnx','tokens.txt'].map(label=>({label, ok:present(path.join(model,label))})),
+      {label:'Python、numpy 与 sherpa-onnx', ok:recognizer},
+      ...['model.int8.onnx','tokens.txt','silero_vad.onnx','campplus.onnx'].map(label=>({label, ok:present(path.join(model,label))})),
     )
   }
   if (platform === 'oopz') {
@@ -67,4 +101,4 @@ async function checkSpeech(home, platform) {
   }
   return {ok:true, checks, selected, model:selected === 'sensevoice' ? model : ''}
 }
-module.exports = { checkSpeech, recognizeWindows, provider }
+module.exports = { recognize, warm, manage, dispose:local.dispose, checkSpeech, recognizeWindows, provider }

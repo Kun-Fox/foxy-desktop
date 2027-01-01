@@ -53,6 +53,7 @@ if (Test-Path $oldIcon) {
 $oldIco = Join-Path $IconDir 'icon.ico'
 if (Test-Path $oldIco) { Copy-Item $oldIco (Join-Path $OutDir 'icon.ico') -Force }
 
+Copy-Item -LiteralPath (Join-Path $src 'install-speech.ps1') -Destination $OutDir
 # 启动脚本与说明
 $bat = @'
 @echo off
@@ -64,11 +65,12 @@ start "" "%~dp0Foxy.exe" --disable-gpu %*
 Set-Content -Path (Join-Path $OutDir '启动 Foxy.bat') -Value $bat -Encoding ASCII
 
 $readme = @'
-Foxy 桌面版 1.4.1
+Foxy 桌面版 1.5.0
 
 双击 Foxy.exe，在侧栏「对话模型」填写 OpenAI 兼容接口、模型和 API Key。
 左侧导航可切换角色、记忆、B 站、微博、OOPZ 和游戏。各平台单独配置接口和登录信息。
 B 站和微博在启动时检查登录状态。游戏默认只观察，F12 停止循环。
+首次使用本地语音模型需安装 Python、numpy 和 sherpa-onnx，再用 PowerShell 运行 install-speech.ps1 下载模型。
 本地数据保存在程序目录 data 下。默认使用本地记忆，切换记忆服务后请重启。
 请勿分享含有 data 的目录，其中可能包含密钥、账号信息和聊天记录。
 '@

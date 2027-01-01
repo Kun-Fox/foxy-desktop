@@ -328,3 +328,11 @@ html { color-scheme: dark; scrollbar-color: #414550 transparent; scrollbar-width
 #console-root .foxy-page { padding-bottom:15px }
 #console-root .call-live { position:sticky; top:0; z-index:3; overflow-wrap:anywhere }
 #console-root .fo-badge { max-width:50%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+
+.voiceprints {grid-column:1/-1;background:#17191f;border:1px solid #353943;border-radius:10px;padding:12px 16px;margin:12px 0;color:#c5ccdb;font-size:13px;line-height:1.65;min-width:0}
+.voiceprints summary {cursor:pointer;color:#ffb28a;font-weight:600}
+.voiceprints label {display:inline-flex;align-items:center;gap:7px;margin-right:10px}
+.voiceprint-row {display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0}
+.voiceprint-row input {min-width:0;max-width:100%;flex:1 1 175px}
+.voiceprints input[type=checkbox] {width:16px!important;height:16px;accent-color:#ed8d5c}
+.voiceprints input::file-selector-button {color:#eee;background:#30343e;border:0;padding:5px;border-radius:4px}

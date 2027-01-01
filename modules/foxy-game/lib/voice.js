@@ -114,6 +114,7 @@ export class GameVoice {
     if (settings.overlayEnabled) await this.startOverlay(signal)
     signal.throwIfAborted()
     if (!settings.voiceEnabled) return { ok: true, overlayOnly: true }
+    Promise.resolve().then(()=>speech.warm(settings)).catch(()=>this.ctx.logger?.warn?.('SenseVoice 预加载失败'))
     this.hotkeyProcess = spawn(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(scriptsDir(), 'hotkey.ps1'), '-FlagFile', this.flagBase, '-Key', settings.pttKey || 'F8'],
@@ -198,19 +199,8 @@ export class GameVoice {
   }
 
   async transcribe(path, signal) {
-    if (speech.provider(process.env.FOXY_HOME, this.settings) === 'windows') {
-      return (await speech.recognizeWindows(path, signal)).text
-    }
-    const python = this.settings?.pythonPath || 'python'
-    const modelDir = this.settings?.sttModelDir || ''
-    const args = [join(scriptsDir(), 'stt.py'), '--wav', path]
-    if (modelDir) args.push('--model', join(modelDir, 'model.int8.onnx'), '--tokens', join(modelDir, 'tokens.txt'))
-    const { execFile } = await import('node:child_process')
-    const { promisify } = await import('node:util')
-    const { stdout } = await promisify(execFile)(python, args, { signal, timeout: 120000, maxBuffer: 4 * 1024 * 1024, windowsHide: true })
-    const line = String(stdout).trim().split(/\r?\n/).filter(Boolean).pop()
-    const parsed = JSON.parse(line || '{}')
-    return String(parsed.text || '')
+    const result=await speech.recognize(this.settings,path,signal)
+    return result.parts?.map(part=>part.name ? part.name + '：' + part.text : part.text).join(' ') || result.text
   }
 
   async showText(text, settings = this.settings) {
@@ -283,6 +273,17 @@ export class GameVoice {
     await this.showText(value, config)
     signal.throwIfAborted()
     if (config.ttsProvider === 'none') return { ok: true, provider: 'none' }
+    if (config.ttsProvider === 'azure') {
+      const {loadSettings}=await import('../../foxy-oopz/lib/settings.js')
+      const {azureAudio}=await import('../../foxy-oopz/lib/azure.js')
+      const bytes=await azureAudio(loadSettings(),value,signal)
+      const file=join(gameHome(),'tts-'+randomUUID()+'.wav')
+      try {
+        await writeFile(file,bytes)
+        await playWav(config,file,signal)
+      } finally { await rm(file,{force:true}).catch(()=>{}) }
+      return {ok:true,provider:'azure'}
+    }
     if (config.ttsProvider === 'gpt-sovits') {
       try {
         return await this.gptSoVits(value, config, signal)

@@ -82,8 +82,15 @@ async function startHost({ appDir, dataDir, log }) {
     }
   }
 
-  const { checkSpeech } = require('./speech')
+  const { checkSpeech, manage, dispose } = require('./speech')
+  ctx.onDispose(dispose)
   for (const platform of ['game','oopz']) {
+    ctx.route('/api/foxy-' + platform + '/speech/profiles', ['GET','POST'], async request => {
+      try {
+        const body=request.method==='POST' ? await request.json() : {}
+        return Response.json({profiles:await manage(dataDir,platform,body)}, {headers:{'cache-control':'no-store'}})
+      } catch(error) { return Response.json({error:error.message},{status:400}) }
+    })
     ctx.route('/api/foxy-' + platform + '/speech/check', ['POST'], async () =>
       Response.json(await checkSpeech(dataDir, platform)))
   }

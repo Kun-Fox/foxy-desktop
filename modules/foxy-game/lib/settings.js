@@ -50,6 +50,7 @@ export const DEFAULTS = {
   watchIntervalMs: 20000,
   overlayEnabled: false,
   sttProvider: 'auto',
+  voiceprintEnabled: false,
   sttModelDir: '',
   ffmpegPath: '',
   pythonPath: 'python',
@@ -62,7 +63,7 @@ export const ACTION_MODES = new Set(['background', 'foreground', 'none'])
 export const CAPTURE_METHODS = new Set(['auto', 'printwindow', 'screen'])
 export const MEMORY_SOURCES = new Set(['none', 'test-http', 'process'])
 export const MEMORY_TYPES = new Set(['int32', 'uint32', 'int64', 'float', 'double'])
-export const TTS_PROVIDERS = new Set(['sapi', 'gpt-sovits', 'none'])
+export const TTS_PROVIDERS = new Set(['sapi', 'gpt-sovits', 'azure', 'none'])
 export const STT_PROVIDERS = new Set(['auto','sensevoice','windows'])
 
 const BOOLEAN_KEYS = new Set([
@@ -71,6 +72,7 @@ const BOOLEAN_KEYS = new Set([
   'cropChanges',
   'autoPlay',
   'voiceEnabled',
+  'voiceprintEnabled',
   'overlayEnabled',
   'memoryWriteEnabled',
   'ttsFallback',

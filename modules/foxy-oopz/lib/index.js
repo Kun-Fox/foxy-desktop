@@ -1,4 +1,5 @@
 import { setTimeout as wait } from 'node:timers/promises'
+import speech from '../../../host/speech.js'
 import { conversation, speakerName } from './conversation.js'
 import { readPersona as readPreset } from '../../foxy/lib/preset.js'
 import { randomUUID } from 'node:crypto'
@@ -214,7 +215,7 @@ export function apply(ctx, config) {
     const recent = readCall(active, settings).turns.slice(-24).map(turn =>
       turn.source === 'llm' ? {role:'assistant',content:turn.text}
         : {role:'user',content:(turn.speaker || '成员') + '：' + turn.text})
-    const name = speakerName(settings, task.uid)
+    const name = task.speaker || speakerName(settings, task.uid)
     if (recent.at(-1)?.content === name + '：' + task.text) recent.pop()
     const memory = await recall(room('voice',active.areaId,active.channelId),name + ' ' + task.text,signal)
     signal.throwIfAborted()
@@ -275,7 +276,7 @@ export function apply(ctx, config) {
     const line = traceLine('in',speakerName(settings,uid),settings.sttProvider,'识别中')
     let result
     try {
-      result = await transcribe(ctx, settings, raw, item.mime || 'audio/webm')
+      result = await transcribe(ctx, settings, raw, item.mime || 'audio/webm', active.cancel.signal)
     } catch (error) {
       line.state = '识别失败'
       throw error
@@ -285,14 +286,18 @@ export function apply(ctx, config) {
     line.engine = result?.provider || settings.sttProvider
     const text = line.text = String(result?.text || '').trim()
     if (!text) { line.state = '未识别出文字'; return }
-    appendTurn(call, {
-      speaker: speakerName(settings, uid),
-      speakerUid: uid,
-      text,
-      source: 'stt',
-    })
+    const parts = result.parts?.length ? result.parts : [{text}]
+    const account = speakerName(settings,uid)
+    if (result.vad) line.engine += ' · Silero'
+    if (result.identify) line.name = account + ' · ' + [...new Set(parts.map(p=>p.name || '声纹未知'))].join(' / ')
+    for (const part of parts) {
+      const speaker = part.name ? part.name + '（' + account + '）' : account
+      appendTurn(call,{speaker,speakerUid:uid,text:part.text,source:'stt'})
+    }
+    const last = parts.at(-1)
+    const speaker = last.name ? last.name + '（' + account + '）' : account
     log(`语音转写 ${uid}: ${text.slice(0, 80)}`)
-    line.state = active.dialog.hear(uid, text) || '未回复'
+    line.state = active.dialog.hear(uid, parts.length>1 && new Set(parts.map(p=>p.name)).size>1 ? last.text : text, speaker) || '未回复'
   }
 
   async function pollCaptures() {
@@ -685,6 +690,7 @@ export function apply(ctx, config) {
       }, settings.maxCallMinutes * 60000)
       call.timer.unref?.()
       lastError = voice.audio ? '' : (voice.warning || voice.note)
+      Promise.resolve().then(()=>speech.warm(settings)).catch(()=>{if (active===call) lastError='SenseVoice 预加载失败，请检查本地语音环境'})
       startCapturePolling()
       log(`voice call started ${call.id}`)
       return { ok: true, call: { id: call.id, startedAt: call.startedAt },

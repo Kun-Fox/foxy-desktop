@@ -27,6 +27,56 @@
       nav.append(button)
     }
   }
+  window.Voiceprints = function Voiceprints({platform,settings,onChange}) {
+    const h=React.createElement
+    const [items,setItems]=React.useState([])
+    const [message,setMessage]=React.useState('')
+    const [busy,setBusy]=React.useState(false)
+    const [name,setName]=React.useState('')
+    const [consent,setConsent]=React.useState(false)
+    const file=React.useRef()
+    async function update(body) {
+      setBusy(true)
+      setMessage('')
+      try {
+        if (body?.op==='enroll') {
+          const input=file.current.files?.[0]
+          if (!input || input.size>10000000) throw Error('请选择不超过 10 MB 的录音')
+          const ctx=new OfflineAudioContext(1,16000,16000)
+          const audio=await ctx.decodeAudioData(await input.arrayBuffer())
+          if (audio.duration<3 || audio.duration>30) throw Error('录音长度应为 3 至 30 秒')
+          const pcm=new Int16Array(audio.length)
+          const channel=audio.getChannelData(0)
+          for (let i=0;i<pcm.length;i++) pcm[i]=Math.round(Math.max(-1,Math.min(1,channel[i]))*32767)
+          const bytes=new Uint8Array(pcm.buffer)
+          let raw=''
+          for(let i=0;i<bytes.length;i+=8192)raw+=String.fromCharCode(...bytes.subarray(i,i+8192))
+          body={...body,pcm:btoa(raw),name,consent}
+        }
+        const response=await fetch('/api/foxy-'+platform+'/speech/profiles',body?{
+          method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)
+        }:{})
+        const data=await response.json()
+        if (!response.ok) throw Error(data.error)
+        setItems(data.profiles)
+        if(body?.op==='enroll'){setName('');setConsent(false);if(file.current)file.current.value=''}
+        if(body)setMessage(body.op==='remove'?'声纹已删除':'声纹已登记，开启匹配后请保存设置')
+      } catch(error){setMessage(error.message)} finally{setBusy(false)}
+    }
+    return h('details',{className:'voiceprints',onToggle:e=>{if(e.currentTarget.open)void update()}},
+      h('summary',null,'本地声纹 · '+(settings?.voiceprintEnabled?'已启用':'未启用')),
+      h('p',null,'OOPZ 与游戏共享登记库，匹配开关分别保存。仅 SenseVoice 可用。声纹在本机加密，匹配的称呼可能进入模型上下文和通话摘要。'),
+      h('label',null,h('input',{type:'checkbox',checked:!!settings?.voiceprintEnabled,onChange:e=>onChange(e.target.checked)}),' 匹配已登记的声音'),
+      h('p',null,'选择 3–30 秒清晰单人录音，建议 8–15 秒。登记或删除立即生效。'),
+      h('div',{className:'voiceprint-row'},
+        h('input',{placeholder:'成员称呼',value:name,maxLength:24,onChange:e=>setName(e.target.value)}),
+        h('input',{ref:file,type:'file',accept:'audio/*'})),
+      h('label',null,h('input',{type:'checkbox',checked:consent,onChange:e=>setConsent(e.target.checked)}),' 这是我的声音，或已获说话人同意登记'),
+      h('button',{className:'ghost-btn',disabled:busy||!consent||!name.trim(),onClick:()=>update({op:'enroll'})},busy?'处理中…':'登记声纹'),
+      message&&h('p',{role:'status'},message),
+      ...items.map(item=>h('div',{className:'voiceprint-row',key:item.id},item.name,
+        h('button',{className:'ghost-btn',disabled:busy,onClick:()=>{if(confirm('从两个模块的共享库删除该声纹？'))void update({op:'remove',id:item.id})}},'删除'))))
+  }
   window.SpeechCheck = function SpeechCheck({ platform, dirty }) {
     const h = React.createElement
     const [report, setReport] = React.useState(null)

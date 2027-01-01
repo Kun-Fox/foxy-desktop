@@ -353,6 +353,7 @@
       tab === '识别与合成' && h(Section, { title: '识别与合成', description: '设置语音识别、唤醒条件和播报声音。' },
         h(Toggle, {checked:settings.replyEnabled, onChange:v=>setField('replyEnabled',v), label:'允许自动回复', hint:'关闭后仍可本地转写。通话记录会保存在这台电脑上。'}),
         h(window.SpeechCheck, { platform:'oopz', dirty:dirtyRef.current }),
+        h(window.Voiceprints,{platform:'oopz',settings,onChange:v=>setField('voiceprintEnabled',v)}),
         h('div', { className: 'fo-grid' },
           !['none','windows'].includes(settings.sttProvider) && h(Field, { label: 'Python 路径' },
             h('input', {value:settings.sttPython || '', placeholder:'python', onChange:e=>setField('sttPython',e.target.value)})),

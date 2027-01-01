@@ -5,7 +5,6 @@ import { join as joinPath } from 'node:path'
 import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
 
 function tempFile(ext) {
   const dir = joinPath(tmpdir(), 'foxy-oopz')
@@ -31,38 +30,28 @@ async function run(command, args, timeoutMs = 60000) {
   })
 }
 
-async function runOutput(command, args, timeoutMs = 60000) {
-  return await new Promise((resolve, reject) => {
-    const child = spawn(command, args, { windowsHide: true })
-    let stdout = ''
-    let stderr = ''
-    const timer = setTimeout(() => {
-      child.kill()
-      reject(new Error(`${command} timed out`))
-    }, timeoutMs)
-    child.stdout.on('data', (chunk) => { stdout += String(chunk) })
-    child.stderr.on('data', (chunk) => { stderr += String(chunk) })
-    child.on('error', (error) => { clearTimeout(timer); reject(error) })
-    child.on('close', (code) => {
-      clearTimeout(timer)
-      if (code === 0) resolve(stdout)
-      else reject(new Error(`${command} exited ${code}: ${stderr.slice(0, 500)}`))
-    })
-  })
-}
-
 function ffmpegPath(settings = {}) {
   return String(settings.ffmpegPath || process.env.FFMPEG_PATH || '').trim() || 'ffmpeg'
 }
 
-function pythonPath(settings = {}) {
-  return String(settings.sttPython || process.env.PYTHON || 'python')
-}
-
-async function localTranscribe(settings, data, mediaType) {
+async function localTranscribe(settings, data, mediaType, signal) {
   const ext = String(mediaType || '').includes('wav') ? 'wav'
     : String(mediaType || '').includes('ogg') ? 'ogg'
       : 'webm'
+  let fallback = false
+  const bytes = Buffer.from(data)
+  if (bytes.length>=44 && bytes.toString('ascii',0,4)==='RIFF' &&
+      bytes.toString('ascii',8,16)==='WAVEfmt ' && bytes.readUInt16LE(20)===1 &&
+      bytes.readUInt16LE(22)===1 && bytes.readUInt16LE(34)===16 &&
+      [16000,44100,48000].includes(bytes.readUInt32LE(24)) &&
+      speech.provider(process.env.FOXY_HOME,settings)==='sensevoice') {
+    try { return await speech.recognize(settings,bytes,signal) }
+    catch (error) {
+      if (signal?.aborted || settings.sttProvider==='sensevoice') throw error
+      fallback = true
+      settings = {...settings,sttProvider:'windows'}
+    }
+  }
   const input = tempFile(ext)
   const wav = tempFile('wav')
   writeFileSync(input, Buffer.from(data))
@@ -71,21 +60,8 @@ async function localTranscribe(settings, data, mediaType) {
       '-y', '-hide_banner', '-loglevel', 'error',
       '-i', input, '-ar', '16000', '-ac', '1', '-f', 'wav', wav,
     ], 120000)
-    if (speech.provider(process.env.FOXY_HOME, settings) === 'windows') return await speech.recognizeWindows(wav)
-    const script = fileURLToPath(new URL('../stt/sensevoice.py', import.meta.url))
-    const modelDir = String(settings.sttModelDir || '').trim()
-    const args = [script, '--wav', wav]
-    if (modelDir) {
-      args.push('--model', joinPath(modelDir, 'model.int8.onnx'))
-      args.push('--tokens', joinPath(modelDir, 'tokens.txt'))
-    }
-    const stdout = await runOutput(pythonPath(settings), args, 180000)
-    const lines = String(stdout).trim().split(/\r?\n/).filter(Boolean)
-    const parsed = JSON.parse(lines[lines.length - 1] || '{}')
-    return {
-      text: String(parsed.text || '').trim(),
-      provider: 'sensevoice-local',
-    }
+    const result = await speech.recognize(settings,wav,signal)
+    return fallback ? {...result,provider:'Windows（SenseVoice 异常回退）'} : result
   } finally {
     for (const file of [input, wav]) {
       try { unlinkSync(file) } catch {}
@@ -170,9 +146,9 @@ export async function synthesize(ctx, settings, text, signal) {
   throw new Error(`Unsupported TTS provider: ${settings.ttsProvider}`)
 }
 
-export async function transcribe(ctx, settings, data, mediaType = 'audio/ogg') {
+export async function transcribe(ctx, settings, data, mediaType = 'audio/ogg', signal) {
   if (settings.sttProvider === 'none') throw new Error('STT is disabled')
-  return await localTranscribe(settings, data, mediaType)
+  return await localTranscribe(settings, data, mediaType, signal)
 }
 
 export async function play(ctx, settings, file, session, playId) {

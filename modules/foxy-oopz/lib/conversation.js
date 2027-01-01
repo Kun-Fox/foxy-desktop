@@ -63,7 +63,7 @@ export function conversation(settings, respond, onError, now = Date.now) {
       if (settings.interruptible && current && ids.some(uid => uid === current.uid || eligible(uid))) interrupt()
       schedule()
     },
-    hear(uid, text) {
+    hear(uid, text, speaker) {
       if (closed || !settings.replyEnabled || settings.replyMode === 'off') return '自动回复关闭'
       const wake = wakeMatch(settings, text)
       const ambient = !wake && !eligible(uid)
@@ -81,7 +81,7 @@ export function conversation(settings, respond, onError, now = Date.now) {
       if (wake || settings.replyMode === 'all') focus = uid
       if (!ambient) extend()
       if (settings.interruptible) interrupt()
-      pending = {uid, wake, ambient, text, readyAt: now() + (wake && compact(text).length <= 5 ? 650 : 180)}
+      pending = {uid, wake, ambient, text, speaker, readyAt: now() + (wake && compact(text).length <= 5 ? 650 : 180)}
       schedule()
       return wake ? '命中唤醒词' : ambient ? '模型判断' : settings.replyMode === 'all' ? '直接对话' : '连续追问'
     },

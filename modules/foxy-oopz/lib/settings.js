@@ -29,6 +29,7 @@ export const DEFAULTS = {
   listenUserIds: [],
   muteUserIds: [],
   sttProvider: 'auto',
+  voiceprintEnabled: false,
   sttPython: 'python',
   sttModelDir: '',
   ffmpegPath: '',
@@ -72,7 +73,7 @@ export const DEFAULTS = {
   systemPrompt: '',
 }
 
-const BOOLEAN_KEYS = new Set(['fuzzyWake', 'interruptible', 'azureAutoEmotion', 'enabled', 'replyEnabled', 'voiceEnabled', 'voiceOnly', 'autoJoinVoice', 'autoStartSidecar', 'enableMemory', 'recallMemory', 'debug'])
+const BOOLEAN_KEYS = new Set(['voiceprintEnabled', 'fuzzyWake', 'interruptible', 'azureAutoEmotion', 'enabled', 'replyEnabled', 'voiceEnabled', 'voiceOnly', 'autoJoinVoice', 'autoStartSidecar', 'enableMemory', 'recallMemory', 'debug'])
 const NUMBER_KEYS = new Set(['maxCallMinutes', 'vadSilenceMs', 'vadMinSpeechMs', 'vadMaxUtteranceMs', 'vadThreshold'])
 const SECRET_KEYS = new Set(['jwtToken', 'privateKey', 'llmApiKey', 'azureKey'])
 
