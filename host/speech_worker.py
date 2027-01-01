@@ -72,6 +72,12 @@ def process(req):
         if sum(map(len,parts)) < 2.5*rate:
             return {'error':'有效语音太短，请换一段清晰的单人录音'}
         return {'vector':embedding(np.concatenate(parts))}
+    if asr is None and req.get('engine') == 'qwen3':
+        q = root/'qwen3'
+        asr = so.OfflineRecognizer.from_qwen3_asr(
+            conv_frontend=str(q/'conv_frontend.onnx'), encoder=str(q/'encoder.int8.onnx'),
+            decoder=str(q/'decoder.int8.onnx'), tokenizer=str(q/'tokenizer'),
+            num_threads=4, max_new_tokens=384)
     if asr is None:
         asr = so.OfflineRecognizer.from_sense_voice(model=str(root/'model.int8.onnx'),
             tokens=str(root/'tokens.txt'), num_threads=2, use_itn=True, language='zh', debug=False)
@@ -90,12 +96,20 @@ def process(req):
         samples = filtered[::3].copy() if hz == 48000 else np.interp(
             np.arange(0,len(filtered),hz/rate),np.arange(len(filtered)),filtered).astype(np.float32)
     result = []
-    for part in segments(samples):
+    # Boost quiet PCM conservatively. Keep digital silence and very faint noise unchanged.
+    peak = np.max(np.abs(samples), initial=0)
+    if 0.008 <= peak < 0.5:
+        samples *= min(8, 0.5 / peak)
+    parts = segments(samples)
+    # Agora already delimits utterances per user. Preserve context across short pauses.
+    if parts and not req.get('identify'):
+        parts = [np.pad(samples, (1600, 1600))]
+    for part in parts:
         stream = asr.create_stream()
         stream.accept_waveform(rate, part)
         asr.decode_stream(stream)
         text = stream.result.text.strip()
-        if not text:
+        if not any(c.isalnum() for c in text):
             continue
         item = {'text':text}
         if req.get('identify') and len(part) >= rate*1.5:

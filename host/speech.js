@@ -24,7 +24,7 @@ function modelDir(home, settings) {
 }
 
 function provider(home, settings) {
-  if (['windows', 'sensevoice', 'none'].includes(settings.sttProvider)) return settings.sttProvider
+  if (['windows', 'sensevoice', 'qwen3', 'none'].includes(settings.sttProvider)) return settings.sttProvider
   const dir = modelDir(home, settings)
   return ['model.int8.onnx','tokens.txt'].every(name => present(path.join(dir,name))) ? 'sensevoice' : 'windows'
 }
@@ -48,8 +48,9 @@ function pythonOf(settings) {
 async function warm(settings,signal) {
   signal?.throwIfAborted()
   const home=process.env.FOXY_HOME
-  if (provider(home,settings)==='sensevoice') {
-    return local.request(modelDir(home,settings),pythonOf(settings),{op:'warm'},signal)
+  const engine=provider(home,settings)
+  if (['sensevoice','qwen3'].includes(engine)) {
+    return local.request(modelDir(home,settings),pythonOf(settings),{op:'warm',engine},signal)
   }
 }
 
@@ -57,11 +58,11 @@ async function recognize(settings,wav,signal) {
   const home=process.env.FOXY_HOME
   const selected=provider(home,settings)
   if (selected==='none') throw Error('语音识别已关闭')
-  if (selected==='sensevoice') {
+  if (['sensevoice','qwen3'].includes(selected)) {
     try {
-      return await local.recognize(home,modelDir(home,settings),pythonOf(settings),wav,!!settings.voiceprintEnabled,signal)
+      return await local.recognize(home,modelDir(home,settings),pythonOf(settings),wav,!!settings.voiceprintEnabled,signal,selected)
     } catch (error) {
-      if (signal?.aborted || Buffer.isBuffer(wav) || settings.sttProvider==='sensevoice') throw error
+      if (signal?.aborted || Buffer.isBuffer(wav) || ['sensevoice','qwen3'].includes(settings.sttProvider)) throw error
       const result=await module.exports.recognizeWindows(wav,signal)
       return {...result,provider:'Windows（SenseVoice 异常回退）'}
     }
@@ -88,18 +89,20 @@ async function checkSpeech(home, platform) {
   if (selected !== 'none') {
     const [audio, recognizer] = await Promise.all([
       probe(ffmpeg,['-version']),
-      selected === 'windows' ? probe('powershell.exe',[...speechArgs,'-Check']) : probe(python,['-B','-c','import sherpa_onnx,numpy']),
+      selected === 'windows' ? probe('powershell.exe',[...speechArgs,'-Check']) : probe(python,['-B','-c',selected==='qwen3' ? 'import sherpa_onnx,numpy; sherpa_onnx.OfflineRecognizer.from_qwen3_asr' : 'import sherpa_onnx,numpy']),
     ])
     checks.push({label:'FFmpeg', ok:audio})
     if (selected === 'windows') checks.push({label:'Windows 中文离线识别', ok:recognizer})
     else checks.push(
       {label:'Python、numpy 与 sherpa-onnx', ok:recognizer},
-      ...['model.int8.onnx','tokens.txt','silero_vad.onnx','campplus.onnx'].map(label=>({label, ok:present(path.join(model,label))})),
+      ...[...(selected==='qwen3'
+        ? ['conv_frontend.onnx','encoder.int8.onnx','decoder.int8.onnx','tokenizer/merges.txt','tokenizer/vocab.json','tokenizer/tokenizer_config.json'].map(f=>'qwen3/'+f)
+        : ['model.int8.onnx','tokens.txt']), 'silero_vad.onnx','campplus.onnx'].map(label=>({label, ok:present(path.join(model,label))})),
     )
   }
   if (platform === 'oopz') {
     checks.push({label:'本地语音服务所用的 Edge', ok:present(process.env.EDGE_PATH || 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe')})
   }
-  return {ok:true, checks, selected, model:selected === 'sensevoice' ? model : ''}
+  return {ok:true, checks, selected, model:['sensevoice','qwen3'].includes(selected) ? model : ''}
 }
 module.exports = { recognize, warm, manage, dispose:local.dispose, checkSpeech, recognizeWindows, provider }

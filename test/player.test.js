@@ -46,8 +46,16 @@ test('Agora buffers retain the attack after a slow publish, input retains quiet 
     const active = window.agoraCaptureStatus().speaking
     frames(45,0)
     const quiet = window.agoraCaptureStatus().speaking
+    const first = capture
+    capture = null
+    window.agoraSetCaptureConfig({threshold:0.003,minSpeechMs:200,silenceMs:300})
+    frames(15,0.002)
+    frames(11,0.004)
+    await wait(420)
+    const short = capture && (atob(capture.data).length-44)/2
     await stopRemoteCapture(42)
-    return {lead,elapsed,state,result,active,quiet,playing:playing.state, samples:(atob(capture.data).length-44)/2}
+    capture = first
+    return {short,lead,elapsed,state,result,active,quiet,playing:playing.state, samples:(atob(capture.data).length-44)/2}
   })
   assert.equal(r.result.ok,true,r.result.error)
   assert.ok(Math.abs(r.lead-0.45)<0.002)
@@ -57,5 +65,6 @@ test('Agora buffers retain the attack after a slow publish, input retains quiet 
   assert.equal(r.playing,'playing')
   assert.deepEqual(r.active,['42'])
   assert.deepEqual(r.quiet,[])
+  assert.equal(r.short, (11+11)*960)
   assert.equal(r.samples, (11+20+45)*960)
 })

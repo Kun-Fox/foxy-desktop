@@ -12,7 +12,7 @@ function releaseIdle(worker) {
 
 function request(dir,python,body,signal) {
   signal?.throwIfAborted()
-  const key = JSON.stringify([dir,python])
+  const key = JSON.stringify([dir,python,body.engine || 'sensevoice'])
   let worker = workers.get(key)
   if (!worker) {
     if (workers.size >= 2) {
@@ -120,13 +120,13 @@ async function manage(home,dir,python,body) {
   return profiles(home).map(({id,name})=>({id,name}))
 }
 
-async function recognize(home,dir,python,wav,identify,signal) {
+async function recognize(home,dir,python,wav,identify,signal,engine='sensevoice') {
   let members=[]
   if (identify) {
     try { members=profiles(home) } catch { throw Error('声纹解密失败，请核对 Windows 用户或关闭声纹匹配') }
   }
-  const result=await request(dir,python,{op:'stt',wav:(Buffer.isBuffer(wav)?wav:fs.readFileSync(wav)).toString('base64'),identify:!!members.length},signal)
+  const result=await request(dir,python,{op:'stt',engine,wav:(Buffer.isBuffer(wav)?wav:fs.readFileSync(wav)).toString('base64'),identify:!!members.length},signal)
   const parts=result.parts.map(({text,vector})=>({text,name:match(vector,members)}))
-  return {text:parts.map(p=>p.text).join(' '),parts,provider:'SenseVoice',vad:result.vad,identify}
+  return {text:parts.map(p=>p.text).join(' '),parts,provider:engine==='qwen3'?'Qwen3-ASR':'SenseVoice',vad:result.vad,identify}
 }
 module.exports={workerPids:()=>[...workers.values()].map(w=>w.child.pid),request,dispose,match,manage,recognize}

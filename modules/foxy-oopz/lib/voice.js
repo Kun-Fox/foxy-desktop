@@ -34,6 +34,24 @@ function ffmpegPath(settings = {}) {
   return String(settings.ffmpegPath || process.env.FFMPEG_PATH || '').trim() || 'ffmpeg'
 }
 
+// The capture page emits a canonical 44-byte mono PCM16 header.
+export function captureLevel(bytes) {
+  if (bytes.length < 46 || bytes.toString('ascii',0,4)!=='RIFF' ||
+      bytes.toString('ascii',36,40)!=='data' || bytes.readUInt16LE(34)!==16) return ''
+  const hz=bytes.readUInt32LE(24)
+  if (!hz) return ''
+  let peak=0, clipped=0
+  for (let i=44;i+1<bytes.length;i+=2) {
+    const value=Math.abs(bytes.readInt16LE(i))
+    peak=Math.max(value,peak)
+    if (value>=32767) clipped++
+  }
+  const seconds=((bytes.length-44)/(2*hz)).toFixed(2)
+  const level=peak ? '峰值 '+Math.round(20*Math.log10(peak/32768))+' dBFS' : '静音'
+  const note=clipped>10 ? ' · 可能削波' : peak && peak<1000 ? ' · 音量偏低' : ''
+  return seconds+' 秒 · '+level+note
+}
+
 async function localTranscribe(settings, data, mediaType, signal) {
   const ext = String(mediaType || '').includes('wav') ? 'wav'
     : String(mediaType || '').includes('ogg') ? 'ogg'
@@ -44,10 +62,10 @@ async function localTranscribe(settings, data, mediaType, signal) {
       bytes.toString('ascii',8,16)==='WAVEfmt ' && bytes.readUInt16LE(20)===1 &&
       bytes.readUInt16LE(22)===1 && bytes.readUInt16LE(34)===16 &&
       [16000,44100,48000].includes(bytes.readUInt32LE(24)) &&
-      speech.provider(process.env.FOXY_HOME,settings)==='sensevoice') {
+      ['sensevoice','qwen3'].includes(speech.provider(process.env.FOXY_HOME,settings))) {
     try { return await speech.recognize(settings,bytes,signal) }
     catch (error) {
-      if (signal?.aborted || settings.sttProvider==='sensevoice') throw error
+      if (signal?.aborted || ['sensevoice','qwen3'].includes(settings.sttProvider)) throw error
       fallback = true
       settings = {...settings,sttProvider:'windows'}
     }

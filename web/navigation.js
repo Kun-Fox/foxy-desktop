@@ -65,7 +65,7 @@
     }
     return h('details',{className:'voiceprints',onToggle:e=>{if(e.currentTarget.open)void update()}},
       h('summary',null,'本地声纹 · '+(settings?.voiceprintEnabled?'已启用':'未启用')),
-      h('p',null,'OOPZ 与游戏共享登记库，匹配开关分别保存。仅 SenseVoice 可用。声纹在本机加密，匹配的称呼可能进入模型上下文和通话摘要。'),
+      h('p',null,'OOPZ 与游戏共享登记库，匹配开关分别保存。支持 SenseVoice 和 Qwen3-ASR。声纹在本机加密，匹配的称呼可能进入模型上下文和通话摘要。'),
       h('label',null,h('input',{type:'checkbox',checked:!!settings?.voiceprintEnabled,onChange:e=>onChange(e.target.checked)}),' 匹配已登记的声音'),
       h('p',null,'选择 3–30 秒清晰单人录音，建议 8–15 秒。登记或删除立即生效。'),
       h('div',{className:'voiceprint-row'},

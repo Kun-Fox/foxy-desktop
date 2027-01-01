@@ -257,11 +257,12 @@ function startRemoteCapture(user) {
   let segmentStart = 0;
   let speechMs = 0;
   let silenceMs = 0;
-  let sending = false;
+  let gapTimer;
   let stopped = false;
 
   const flush = async (force = false) => {
-    if (sending || (stopped && !force)) return;
+    clearTimeout(gapTimer);
+    if (stopped && !force) return;
     if (!chunks.length) return;
     const shouldSend = speechMs >= captureConfig.minSpeechMs;
     const data = chunks;
@@ -272,14 +273,10 @@ function startRemoteCapture(user) {
     silenceMs = 0;
     segmentStart = 0;
     if (!shouldSend) return;
-    sending = true;
+
     captureStats.flushes += 1;
-    try {
-      const wav = encodeWav(data, sampleRate);
-      await sendCapture(uid, wav, startedAt, Date.now());
-    } finally {
-      sending = false;
-    }
+    const wav = encodeWav(data, sampleRate);
+    await sendCapture(uid, wav, startedAt, Date.now());
   };
 
   try { track.play().catch(() => {}); } catch {}
@@ -299,6 +296,11 @@ function startRemoteCapture(user) {
       captureStats.lastFrameAt = Date.now();
       if (voiced) captureStats.voicedFrames += 1;
 
+      // Push-to-talk may stop delivering frames without a silent tail.
+      if (lastFrame && Date.now() - lastFrame >= captureConfig.silenceMs) {
+        preRoll = [];
+        void flush();
+      }
       lastFrame = Date.now();
       if (!voiced && !speechMs) {
         preRoll.push(new Float32Array(channel));
@@ -319,6 +321,8 @@ function startRemoteCapture(user) {
 
       if (speechMs > 0) chunks.push(new Float32Array(channel));
 
+      clearTimeout(gapTimer);
+      gapTimer = setTimeout(() => void flush(), captureConfig.silenceMs - silenceMs + frameMs);
       frameCount += frameMs;
       if (silenceMs >= captureConfig.silenceMs) {
         void flush(false);

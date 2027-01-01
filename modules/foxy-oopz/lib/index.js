@@ -12,7 +12,7 @@ import { resolveSpeakers } from './speakers.js'
 import { startBot, stopBot } from './oopz.js'
 import { chat, summarizeCall } from './llm.js'
 import { appendTurn, finishCall, listCalls, readCall, startCall } from './call-context.js'
-import { join as joinVoice, leave as leaveVoice, play, synthesize, transcribe } from './voice.js'
+import { join as joinVoice, leave as leaveVoice, play, synthesize, transcribe, captureLevel } from './voice.js'
 import { loginWithPassword } from './login.js'
 
 export const name = 'foxy-oopz'
@@ -274,6 +274,7 @@ export function apply(ctx, config) {
     if (!raw.length) return
     if (settings.recallMemory && settings.replyEnabled) void recall(room('voice',active.areaId,active.channelId),'',active.cancel.signal)
     const line = traceLine('in',speakerName(settings,uid),settings.sttProvider,'识别中')
+    line.audio = captureLevel(raw)
     let result
     try {
       result = await transcribe(ctx, settings, raw, item.mime || 'audio/webm', active.cancel.signal)
@@ -284,11 +285,11 @@ export function apply(ctx, config) {
     if (call !== active) { line.state = '通话已结束'; return }
     line.ms = Date.now()-line.at
     line.engine = result?.provider || settings.sttProvider
+    if (result?.vad) line.engine += ' · Silero'
     const text = line.text = String(result?.text || '').trim()
     if (!text) { line.state = '未识别出文字'; return }
     const parts = result.parts?.length ? result.parts : [{text}]
     const account = speakerName(settings,uid)
-    if (result.vad) line.engine += ' · Silero'
     if (result.identify) line.name = account + ' · ' + [...new Set(parts.map(p=>p.name || '声纹未知'))].join(' / ')
     for (const part of parts) {
       const speaker = part.name ? part.name + '（' + account + '）' : account
@@ -690,7 +691,7 @@ export function apply(ctx, config) {
       }, settings.maxCallMinutes * 60000)
       call.timer.unref?.()
       lastError = voice.audio ? '' : (voice.warning || voice.note)
-      speech.warm(settings,active.cancel.signal).catch(()=>{if (active===call) lastError='SenseVoice 预加载失败，请检查本地语音环境'})
+      speech.warm(settings,active.cancel.signal).catch(()=>{if (active===call) lastError='本地识别模型预加载失败，请检查本地语音环境'})
       startCapturePolling()
       log(`voice call started ${call.id}`)
       return { ok: true, call: { id: call.id, startedAt: call.startedAt },

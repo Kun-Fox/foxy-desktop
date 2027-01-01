@@ -33,7 +33,7 @@ test('configured local models work for OOPZ and game without FFmpeg or microphon
 },async t=>{
   const dir=process.env.FOXY_TEST_MODELS
   const cfg={sttProvider:'sensevoice',sttModelDir:dir,ffmpegPath:'unavailable'}
-  const {transcribe}=await import('../modules/foxy-oopz/lib/voice.js')
+  const {transcribe,captureLevel}=await import('../modules/foxy-oopz/lib/voice.js')
   const {GameVoice}=await import('../modules/foxy-game/lib/voice.js')
   const previous=process.env.FOXY_HOME
   process.env.FOXY_HOME=dir
@@ -54,7 +54,21 @@ test('configured local models work for OOPZ and game without FFmpeg or microphon
   wav.writeUInt32LE(16000,24);wav.writeUInt32LE(32000,28)
   wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(64000,40)
   const result=await transcribe({},cfg,wav,'audio/wav')
+  assert.equal(captureLevel(wav),'2.00 秒 · 静音')
   assert.equal(result.vad,true)
+  if (fs.existsSync(path.join(dir,'qwen3'))) {
+    const other=new AbortController()
+    const q={...cfg,sttProvider:'qwen3'}
+    const {normalizeSettings}=await import('../modules/foxy-oopz/lib/settings.js')
+    assert.equal(normalizeSettings(q).sttProvider,'qwen3')
+    await speech.warm(q,other.signal)
+    assert.equal(local.workerPids().length,2)
+    const silent=await transcribe({},q,wav,'audio/wav')
+    assert.equal(silent.provider,'Qwen3-ASR')
+    assert.equal(silent.text,'')
+    other.abort()
+    assert.deepEqual(local.workerPids(),[pid])
+  }
   assert.equal(result.text,'')
   assert.equal(await game.transcribe(wav),'')
   call.abort()

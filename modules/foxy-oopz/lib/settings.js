@@ -91,7 +91,7 @@ export function normalizeSettings(input = {}) {
       ? next[key].map((v) => String(v).trim()).filter(Boolean).slice(0, 100)
       : String(next[key] || '').split(/[,，\s]+/).map((v) => v.trim()).filter(Boolean).slice(0, 100)
   }
-  next.sttProvider = ['auto', 'windows', 'sensevoice', 'none'].includes(next.sttProvider) ? next.sttProvider : 'auto'
+  next.sttProvider = ['auto', 'windows', 'sensevoice', 'qwen3', 'none'].includes(next.sttProvider) ? next.sttProvider : 'auto'
   next.replyMode = ['off', 'trigger', 'all', 'natural'].includes(next.replyMode) ? next.replyMode : 'trigger'
   next.speakerNames = String(next.speakerNames || '').slice(0,4000)
   next.followupSeconds = Math.max(0, Math.min(120, Math.floor(Number(next.followupSeconds) || 0)))
