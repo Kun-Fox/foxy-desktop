@@ -6,13 +6,17 @@ const { createInterface } = require('node:readline')
 const { randomUUID } = require('node:crypto')
 const workers = new Map()
 
+function releaseIdle(worker) {
+  if (!worker.owners.size && worker.queue.every(job=>job.signal?.aborted)) worker.close()
+}
+
 function request(dir,python,body,signal) {
   signal?.throwIfAborted()
   const key = JSON.stringify([dir,python])
   let worker = workers.get(key)
   if (!worker) {
     if (workers.size >= 2) {
-      const idle = [...workers.values()].find(item=>!item.queue.length)
+      const idle = [...workers.values()].find(item=>!item.queue.length && !item.owners.size)
       if (!idle) throw Error('本地语音服务正忙')
       idle.close()
     }
@@ -23,10 +27,12 @@ function request(dir,python,body,signal) {
     const close = () => {
       if (workers.get(key)!==worker) return
       workers.delete(key)
+      for (const [owner,release] of worker.owners) owner.removeEventListener('abort',release)
+      worker.owners.clear()
       child.kill()
       for (const job of queue.splice(0)) job.finish({error:'本地语音进程已退出，请检查 Python、numpy 和 sherpa-onnx'})
     }
-    worker = {child,queue,close}
+    worker = {child,queue,close,owners:new Map()}
     workers.set(key,worker)
     child.on('error',close)
     child.stdin.on('error',close)
@@ -36,15 +42,24 @@ function request(dir,python,body,signal) {
       try {
         const result=JSON.parse(line)
         queue.shift().finish(result)
+        releaseIdle(worker)
       } catch { close() }
     })
+  }
+  if (body.op==='warm' && signal && !worker.owners.has(signal)) {
+    const release = () => {
+      worker.owners.delete(signal)
+      releaseIdle(worker)
+    }
+    worker.owners.set(signal,release)
+    signal.addEventListener('abort',release,{once:true})
   }
   if (worker.queue.length>=8) throw Error('语音队列已满')
   return new Promise((resolve,reject)=>{
     const abort=()=>reject(signal.reason)
     const timer=setTimeout(worker.close,45000)
     signal?.addEventListener('abort',abort,{once:true})
-    worker.queue.push({finish(result){
+    worker.queue.push({signal,finish(result){
       clearTimeout(timer)
       signal?.removeEventListener('abort',abort)
       if (result.error) reject(Error(result.error))
@@ -114,4 +129,4 @@ async function recognize(home,dir,python,wav,identify,signal) {
   const parts=result.parts.map(({text,vector})=>({text,name:match(vector,members)}))
   return {text:parts.map(p=>p.text).join(' '),parts,provider:'SenseVoice',vad:result.vad,identify}
 }
-module.exports={request,dispose,match,manage,recognize}
+module.exports={workerPids:()=>[...workers.values()].map(w=>w.child.pid),request,dispose,match,manage,recognize}

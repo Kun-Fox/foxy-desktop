@@ -45,10 +45,11 @@ function pythonOf(settings) {
   return settings.pythonPath || settings.sttPython || process.env.PYTHON || 'python'
 }
 
-function warm(settings) {
+async function warm(settings,signal) {
+  signal?.throwIfAborted()
   const home=process.env.FOXY_HOME
   if (provider(home,settings)==='sensevoice') {
-    return local.request(modelDir(home,settings),pythonOf(settings),{op:'warm'})
+    return local.request(modelDir(home,settings),pythonOf(settings),{op:'warm'},signal)
   }
 }
 

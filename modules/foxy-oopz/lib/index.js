@@ -690,7 +690,7 @@ export function apply(ctx, config) {
       }, settings.maxCallMinutes * 60000)
       call.timer.unref?.()
       lastError = voice.audio ? '' : (voice.warning || voice.note)
-      Promise.resolve().then(()=>speech.warm(settings)).catch(()=>{if (active===call) lastError='SenseVoice 预加载失败，请检查本地语音环境'})
+      speech.warm(settings,active.cancel.signal).catch(()=>{if (active===call) lastError='SenseVoice 预加载失败，请检查本地语音环境'})
       startCapturePolling()
       log(`voice call started ${call.id}`)
       return { ok: true, call: { id: call.id, startedAt: call.startedAt },

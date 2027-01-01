@@ -114,7 +114,6 @@ export class GameVoice {
     if (settings.overlayEnabled) await this.startOverlay(signal)
     signal.throwIfAborted()
     if (!settings.voiceEnabled) return { ok: true, overlayOnly: true }
-    Promise.resolve().then(()=>speech.warm(settings)).catch(()=>this.ctx.logger?.warn?.('SenseVoice 预加载失败'))
     this.hotkeyProcess = spawn(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(scriptsDir(), 'hotkey.ps1'), '-FlagFile', this.flagBase, '-Key', settings.pttKey || 'F8'],
@@ -151,6 +150,29 @@ export class GameVoice {
     this.overlayProcess.on('error', (error) => this.ctx.logger?.warn?.(`[foxy-game] overlay failed: ${error.message}`))
   }
 
+  releaseSpeech() {
+    clearTimeout(this.speechTimer)
+    this.speechSession?.abort()
+    this.speechSession = null
+  }
+
+  prepareSpeech() {
+    clearTimeout(this.speechTimer)
+    if (!this.speechSession) {
+      const session = this.speechSession = new AbortController()
+      speech.warm(this.settings,session.signal).catch(()=>{
+        if (!session.signal.aborted) this.ctx.logger?.warn?.('SenseVoice 预加载失败')
+      })
+    }
+    this.scheduleRelease(120000)
+  }
+
+  scheduleRelease(ms=60000) {
+    clearTimeout(this.speechTimer)
+    this.speechTimer = setTimeout(()=>this.releaseSpeech(),ms)
+    this.speechTimer.unref()
+  }
+
   async startRecording(signal = this.controller.signal) {
     if (this.recording || !this.settings) return
     if (!this.settings.micDevice) {
@@ -158,6 +180,7 @@ export class GameVoice {
       return
     }
     signal.throwIfAborted()
+    this.prepareSpeech()
     const path = join(gameHome(), 'ptt-' + randomUUID() + '.wav')
     const args = [
       '-hide_banner', '-loglevel', 'error', '-y',
@@ -175,6 +198,7 @@ export class GameVoice {
     const current = this.recording
     if (!current) return
     this.recording = null
+    this.scheduleRelease()
     try {
       current.child.stdin?.write('q\n')
       const graceful = await Promise.race([
@@ -299,6 +323,7 @@ export class GameVoice {
 
   async stop() {
     this.controller.abort()
+    this.releaseSpeech()
     this.controller = new AbortController()
     this.speaking = false
     this.callback = null
