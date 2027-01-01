@@ -1,6 +1,6 @@
 {
   "name": "foxy-desktop",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "private": true,
   "description": "Foxy 桌面版，使用 OpenAI 兼容接口进行对话和多平台互动",
   "author": "Kun-Fox",

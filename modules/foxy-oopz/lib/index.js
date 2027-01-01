@@ -87,14 +87,46 @@ export function apply(ctx, config) {
   let history = []
   let traceId = 0
   const trace = []
+  const clips = new Map()
+  let clipBytes = 0
+  function forgetClip(key) {
+    const clip = clips.get(key)
+    if (!clip) return
+    clearTimeout(clip.timer)
+    clipBytes -= clip.raw.length
+    delete clip.row.replay
+    clips.delete(key)
+  }
+  function clearTrace() {
+    for (const key of clips.keys()) forgetClip(key)
+    trace.length = 0
+  }
+  function rememberClip(row, raw) {
+    const limit = 16 * 1024 * 1024
+    if (raw.length > limit || raw.toString('ascii',0,4)!=='RIFF' || raw.toString('ascii',8,12)!=='WAVE') return
+    while (clips.size >= 10 || clipBytes + raw.length > limit) forgetClip(clips.keys().next().value)
+    const key = row.replay = randomUUID()
+    const timer = setTimeout(()=>forgetClip(key), 10 * 60 * 1000)
+    timer.unref()
+    clips.set(key,{row,raw,timer})
+    clipBytes += raw.length
+  }
+  ctx.route('/api/foxy-oopz/monitor/replay',['GET'],async req=>{
+    const clip = clips.get(new URL(req.url).searchParams.get('key'))
+    if (!clip) return json({error:'原声已过期或清空'},404)
+    return new Response(clip.raw,{headers:{
+      'content-type':'audio/wav', 'cache-control':'no-store',
+      'cross-origin-resource-policy':'same-origin', 'x-content-type-options':'nosniff',
+    }})
+  })
   function traceLine(kind, name, engine, state, text = '') {
     const row = {id:++traceId, at:Date.now(), kind, name, engine, state, text}
     trace.unshift(row)
-    if (trace.length > 100) trace.pop()
+    if (trace.length > 100) forgetClip(trace.pop().replay)
     return row
   }
   ctx.route('/api/foxy-oopz/monitor',['GET','POST'],async req=>{
-    if (req.method === 'POST') trace.length = 0
+    if (req.method === 'POST') clearTrace()
     return json({ok:true, rows:trace, phase:call?.dialog.status().phase || '未通话'})
   })
 
@@ -274,6 +306,7 @@ export function apply(ctx, config) {
     if (!raw.length) return
     if (settings.recallMemory && settings.replyEnabled) void recall(room('voice',active.areaId,active.channelId),'',active.cancel.signal)
     const line = traceLine('in',speakerName(settings,uid),settings.sttProvider,'识别中')
+    rememberClip(line,raw)
     line.audio = captureLevel(raw)
     let result
     try {
@@ -498,6 +531,7 @@ export function apply(ctx, config) {
     const credentials = await loginWithPassword(body.phone, body.password, { deviceId: settings.deviceId })
     if (bot || starting) await stop()
     const switched = settings.personUid && String(settings.personUid) !== String(credentials.personUid)
+    if (switched) clearTrace()
     settings = saveSettings({
       ...(switched ? {voiceAreaId:'',voiceChannelId:'',autoJoinVoice:false,areaId:'',channelId:''} : {}),
       deviceId: credentials.deviceId,
@@ -514,7 +548,7 @@ export function apply(ctx, config) {
   }
 
   async function logout() {
-    trace.length = 0
+    clearTrace()
     await stop().catch(() => {})
     settings = saveSettings({
       enabled: false,
@@ -666,7 +700,7 @@ export function apply(ctx, config) {
       const voice = await joinVoice(voiceContext(), settings, options)
       if (cancel.signal.aborted || epoch !== connectionEpoch) throw new Error('连接已取消')
       rejoinAt = 0
-      trace.length = 0
+      clearTrace()
       call = {
         ...startCall(settings, {
           areaId: body.area || settings.voiceAreaId,
@@ -774,7 +808,7 @@ export function apply(ctx, config) {
     return { ok: true, turns: readCall(call, settings).turns.length }
   }
 
-  ctx.onDispose(stop)
+  ctx.onDispose(async()=>{ try { await stop() } finally { clearTrace() } })
 
   ctx.route(STATUS_ROUTE, ['GET'], async () => json({ ok: true, status: status(), settings: publicSettings(settings) }))
   ctx.route(SETTINGS_ROUTE, ['GET', 'POST'], async (request) => {
@@ -788,6 +822,7 @@ export function apply(ctx, config) {
       const reconnect = !!(bot || starting) && !(settings.enabled && patch.enabled === false)
       if (settings.personUid && next.personUid !== settings.personUid) {
         if (!patch.jwtToken || !patch.privateKey) return json({ok:false,error:'切换账号时需要填写新账号的完整凭据'},400)
+        clearTrace()
         Object.assign(patch,{voiceAreaId:'', voiceChannelId:'', autoJoinVoice:false, areaId:'', channelId:''})
       }
       if (bot || starting) await stop()

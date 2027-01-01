@@ -57,6 +57,9 @@
     .fo-line { border-radius:8px; margin:8px 0; padding:12px 14px; background:#182329; border-left:3px solid #60c9c2; }
     .fo-line.out { background:#2b211e; border-color:#fa9765 }
     .fo-line header { display:flex; align-items:center; flex-wrap:wrap; gap:9px; color:#b9c4d0; font-size:12px }
+    .fo-line .fo-replay { padding:4px 10px; font-size:12px; color:#85e2dc; background:#203539; border:1px solid #386064; border-radius:6px; cursor:pointer }
+    .fo-line .fo-replay:hover { background:#2c484b }
+    .fo-line audio { display:block; width:min(100%,420px); height:36px; margin-top:10px; color-scheme:dark }
     .fo-line strong { color:#85e2dc }
     .fo-line.out strong { color:#ffb590 }
     .fo-line time { margin-left:auto; font-variant-numeric:tabular-nums }
@@ -82,12 +85,36 @@
     )
   }
 
+  function Replay({clip}) {
+    const ref = React.useRef(null)
+    const [failed,setFailed] = React.useState(false)
+    React.useEffect(()=>{
+      const audio = ref.current
+      return ()=>{ audio.pause(); audio.removeAttribute('src'); audio.load() }
+    },[])
+    return h(React.Fragment,null,
+      h('audio',{ref,controls:true,autoPlay:true,controlsList:'nodownload',src:API+'/monitor/replay?key='+encodeURIComponent(clip),
+        'aria-label':'收到的原声',onError:()=>setFailed(true)}),
+      failed && h('p',{role:'alert'},'原声已过期或无法播放。'))
+  }
+
   function VoiceMonitor({settings}) {
     const [view,setView] = React.useState({rows:[],phase:'连接中'})
     const [filter,setFilter] = React.useState('all')
+    const [clip,setClip] = React.useState(null)
+    React.useEffect(()=>{
+      const stop = ()=>{ if (document.hidden || window.__FOXY_CONSOLE__?.active !== PANEL_ID) setClip(null) }
+      window.addEventListener('foxy-page',stop)
+      document.addEventListener('visibilitychange',stop)
+      return ()=>{
+        window.removeEventListener('foxy-page',stop)
+        document.removeEventListener('visibilitychange',stop)
+      }
+    },[])
     const [failure,setFailure] = React.useState('')
     const version = React.useRef(0)
     async function load(clear=false) {
+      if (clear) setClip(null)
       const token = ++version.current
       try {
         const data = await request('/monitor',clear ? {method:'POST',body:'{}'} : {})
@@ -104,16 +131,21 @@
       h('div',{className:'fo-actions'},
         h('span',{className:'fo-muted'},view.phase),
         ...[['all','全部'],['in','语音识别'],['out','Foxy 输出']].map(([key,label])=>
-          h('button',{key,className:'fo-btn'+(key===filter?' primary':''),onClick:()=>setFilter(key)},label)),
+          h('button',{key,className:'fo-btn'+(key===filter?' primary':''),onClick:()=>{setClip(null);setFilter(key)}},label)),
         h('button',{className:'fo-btn',disabled:!view.rows.length,onClick:()=>load(true)},'清空显示')),
+      h('p',{className:'fo-muted'},'原声仅在本机回放，最多暂存 10 段、每段 10 分钟。清空显示会删除原声。建议戴耳机，避免麦克风回采。'),
       failure && h('p',{className:'fo-alert fo-error'},failure),
       h('div',{className:'fo-monitor',role:'log'},
         !rows.length && h('p',{className:'fo-muted'},settings.sttProvider==='none'?'语音识别已关闭，请在「识别与合成」中开启。':view.phase==='未通话'?'在「语音频道」开始通话，说一句话后在这里查看结果。':'暂无匹配记录。说完后稍停，等待语音断句。'),
         rows.map(r=>h('article',{className:'fo-line '+r.kind,key:r.id},
           h('header',null,h('strong',null,r.kind==='in'?'识别 · '+r.name:r.name+' · 输出'),
             h('span',null,r.engine),r.audio && h('span',null,r.audio),r.ms!=null && h('span',null,r.ms+' ms'),
-            h('span',null,r.state),h('time',null,new Date(r.at).toLocaleTimeString('zh-CN',{hour12:false}))),
-          r.text && h('p',null,r.text)))),
+            h('span',null,r.state),
+            r.replay && h('button',{type:'button',className:'fo-replay','aria-expanded':clip===r.replay,
+              onClick:()=>setClip(clip===r.replay ? null : r.replay)},clip===r.replay?'关闭回放':'▶ 回放原声'),
+            h('time',null,new Date(r.at).toLocaleTimeString('zh-CN',{hour12:false}))),
+          r.text && h('p',null,r.text),
+          r.replay && r.replay===clip && h(Replay,{clip,key:clip})))),
       h('p',{className:'fo-muted'},'只显示允许转写的成员。播报状态来自本机，不能确认对方实际听到的声音。清空显示不影响通话记录。'))
   }
 

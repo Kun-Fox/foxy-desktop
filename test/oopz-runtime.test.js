@@ -158,8 +158,17 @@ test('OOPZ runtime uses one call, recovers audio and cancels pending joins', { t
     transcript=''
     packets.push({id:3,uid:'123',data,mime:'audio/wav'})
     await delay(900)
-    assert.equal((await api('monitor')).rows[0].state,'未识别出文字')
+    const silent=(await api('monitor')).rows[0]
+    assert.equal(silent.state,'未识别出文字')
+    assert.ok(silent.replay)
+    assert.ok(!JSON.stringify(silent).includes(data))
+    assert.ok(trace.filter(row=>row.kind==='out').every(row=>!row.replay))
+    const getClip=()=>routes.get('/api/foxy-oopz/monitor/replay')(new Request('http://127.0.0.1/?key='+silent.replay))
+    const clip=await getClip()
+    assert.equal(clip.headers.get('cache-control'),'no-store')
+    assert.deepEqual(Buffer.from(await clip.arrayBuffer()),wav.stdout)
     assert.equal((await api('monitor',{})).rows.length,0)
+    assert.equal((await getClip()).status,404)
     assert.equal((await api('status')).status.call.turns.length,dialog.length)
   }
   const [a,b] = await Promise.all([api('call/end',{}),api('call/end',{})])
