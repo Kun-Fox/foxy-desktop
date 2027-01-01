@@ -64,11 +64,11 @@ export function conversation(settings, respond, onError, now = Date.now) {
       schedule()
     },
     hear(uid, text) {
-      if (closed || !settings.replyEnabled || settings.replyMode === 'off') return
+      if (closed || !settings.replyEnabled || settings.replyMode === 'off') return '自动回复关闭'
       const wake = wakeMatch(settings, text)
       const ambient = !wake && !eligible(uid)
-      if (ambient && settings.replyMode !== 'natural') return
-      if (ambient && ((pending && !pending.ambient) || (current && current.uid !== uid))) return
+      if (ambient && settings.replyMode !== 'natural') return '未唤醒'
+      if (ambient && ((pending && !pending.ambient) || (current && current.uid !== uid))) return '正在与他人对话'
       const command = compact(text)
       const stop = command.match(/(?:先别说了|别说了|停一下|等一下|暂停|安静|闭嘴|stop|停)$/)
       if (stop && (!stop.index || (wake && stop.index <= 5))) {
@@ -76,13 +76,14 @@ export function conversation(settings, respond, onError, now = Date.now) {
         interrupt()
         focus = ''
         schedule()
-        return
+        return '停止指令'
       }
       if (wake || settings.replyMode === 'all') focus = uid
       if (!ambient) extend()
       if (settings.interruptible) interrupt()
       pending = {uid, wake, ambient, text, readyAt: now() + (wake && compact(text).length <= 5 ? 650 : 180)}
       schedule()
+      return wake ? '命中唤醒词' : ambient ? '模型判断' : settings.replyMode === 'all' ? '直接对话' : '连续追问'
     },
     status() {
       return { phase: current?.phase || (processing ? '识别中' : speaking.length ? '聆听中' : pending ? '等待接话' : '等待发言'),

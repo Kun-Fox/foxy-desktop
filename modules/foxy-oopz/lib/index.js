@@ -84,6 +84,19 @@ export function apply(ctx, config) {
   let summaryJob = null
   let lastError = ''
   let history = []
+  let traceId = 0
+  const trace = []
+  function traceLine(kind, name, engine, state, text = '') {
+    const row = {id:++traceId, at:Date.now(), kind, name, engine, state, text}
+    trace.unshift(row)
+    if (trace.length > 100) trace.pop()
+    return row
+  }
+  ctx.route('/api/foxy-oopz/monitor',['GET','POST'],async req=>{
+    if (req.method === 'POST') trace.length = 0
+    return json({ok:true, rows:trace, phase:call?.dialog.status().phase || '未通话'})
+  })
+
   let captureTimer = null
   let rejoinAt = 0
   let captureBusy = false
@@ -185,6 +198,18 @@ export function apply(ctx, config) {
 
   async function replyToCall(active, task) {
     if (active !== call || !active.voice.audio) return
+    const line = traceLine('out','Foxy',settings.ttsProvider,'思考中')
+    try {
+      await respond(active,task,line)
+    } catch (error) {
+      line.state = task.cancel.signal.aborted ? '已打断' :
+        ({'思考中':'模型请求失败','合成中':'合成失败','播报中':'播放失败'})[task.phase] || '回复失败'
+      throw error
+    }
+  }
+
+  async function respond(active, task, line) {
+    if (active !== call || !active.voice.audio) return
     const signal = task.cancel.signal
     const recent = readCall(active, settings).turns.slice(-24).map(turn =>
       turn.source === 'llm' ? {role:'assistant',content:turn.text}
@@ -205,9 +230,11 @@ export function apply(ctx, config) {
       { role: 'user', content: '当前发言：' + name + '：' + task.text },
     ], { temperature: 0.8, maxTokens: 240, signal })
     signal.throwIfAborted()
-    if (call !== active || reply === '[PASS]') return
+    if (call !== active) { line.state = '已结束'; return }
+    if (reply === '[PASS]') { line.state = '模型选择不接话'; return }
+    line.text = reply
     if (settings.ttsProvider !== 'none') {
-      task.phase = '合成中'
+      line.state = task.phase = '合成中'
       const audio = await synthesize(ctx, settings, reply, signal)
       const playId = randomUUID()
       const stop = () => {
@@ -220,7 +247,7 @@ export function apply(ctx, config) {
         signal.throwIfAborted()
         if (call !== active) return
         signal.addEventListener('abort',stop,{once:true})
-        task.phase = '播报中'
+        line.state = task.phase = '播报中'
         const result = await play(ctx, settings, audio.file, active.session, playId)
         signal.throwIfAborted()
         await wait(Math.max(0,Number(result.duration) || 0) * 1000, undefined, { signal })
@@ -230,6 +257,7 @@ export function apply(ctx, config) {
       }
     }
     if (call !== active || signal.aborted) return
+    line.state = settings.ttsProvider === 'none' ? '仅文字 · TTS 关闭' : '播报结束'
     appendTurn(active, { speaker:'Foxy', text:reply, source:'llm' })
     history.unshift({ at: Date.now(), type: 'voice-reply', text: reply.slice(0,120) })
     history = history.slice(0,20)
@@ -244,10 +272,19 @@ export function apply(ctx, config) {
     const raw = Buffer.from(String(item.data || ''), 'base64')
     if (!raw.length) return
     if (settings.recallMemory && settings.replyEnabled) void recall(room('voice',active.areaId,active.channelId),'',active.cancel.signal)
-    const result = await transcribe(ctx, settings, raw, item.mime || 'audio/webm')
-    if (call !== active) return
-    const text = String(result?.text || '').trim()
-    if (!text) return
+    const line = traceLine('in',speakerName(settings,uid),settings.sttProvider,'识别中')
+    let result
+    try {
+      result = await transcribe(ctx, settings, raw, item.mime || 'audio/webm')
+    } catch (error) {
+      line.state = '识别失败'
+      throw error
+    }
+    if (call !== active) { line.state = '通话已结束'; return }
+    line.ms = Date.now()-line.at
+    line.engine = result?.provider || settings.sttProvider
+    const text = line.text = String(result?.text || '').trim()
+    if (!text) { line.state = '未识别出文字'; return }
     appendTurn(call, {
       speaker: speakerName(settings, uid),
       speakerUid: uid,
@@ -255,7 +292,7 @@ export function apply(ctx, config) {
       source: 'stt',
     })
     log(`语音转写 ${uid}: ${text.slice(0, 80)}`)
-    active.dialog.hear(uid, text)
+    line.state = active.dialog.hear(uid, text) || '未回复'
   }
 
   async function pollCaptures() {
@@ -471,6 +508,7 @@ export function apply(ctx, config) {
   }
 
   async function logout() {
+    trace.length = 0
     await stop().catch(() => {})
     settings = saveSettings({
       enabled: false,
@@ -622,6 +660,7 @@ export function apply(ctx, config) {
       const voice = await joinVoice(voiceContext(), settings, options)
       if (cancel.signal.aborted || epoch !== connectionEpoch) throw new Error('连接已取消')
       rejoinAt = 0
+      trace.length = 0
       call = {
         ...startCall(settings, {
           areaId: body.area || settings.voiceAreaId,
@@ -780,8 +819,11 @@ export function apply(ctx, config) {
       }
     }
     if (call.voice?.audio !== true) await joinCurrent()
-    const audio = await synthesize(ctx, settings, body.text || '你好，我是 Foxy。', active.cancel.signal)
+    const line = traceLine('out','Foxy · 测试',settings.ttsProvider,'合成中',String(body.text || '你好，我是 Foxy。').trim())
+    let audio
     try {
+      audio = await synthesize(ctx, settings, line.text, active.cancel.signal)
+      line.state = '提交播放'
       checkCall()
       try {
         await play(ctx, settings, audio.file, active.session)
@@ -795,9 +837,13 @@ export function apply(ctx, config) {
         checkCall()
         await play(ctx, settings, audio.file, active.session)
       }
+      line.state = '已提交播放'
       return json({ ok: true, provider: audio.provider })
+    } catch (error) {
+      line.state = active !== call ? '通话已结束' : audio ? '播放失败' : '合成失败'
+      throw error
     } finally {
-      try { unlinkSync(audio.file) } catch {}
+      if (audio) try { unlinkSync(audio.file) } catch {}
     }
   })
   ctx.route(LOGIN_ROUTE, ['POST'], async (request) => json({ ...(await passwordLogin(await readJsonBody(request))) }))

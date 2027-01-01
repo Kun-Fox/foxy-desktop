@@ -151,6 +151,16 @@ test('OOPZ runtime uses one call, recovers audio and cancels pending joins', { t
     const dialog=(await api('status')).status.call.turns
     assert.equal(dialog.at(-1).text,'回答2')
     assert.ok(!dialog.some(entry=>entry.text==='回答1'))
+    const trace=(await api('monitor')).rows
+    assert.ok(trace.some(x=>x.text==='福克西，明天呢' && x.state==='命中唤醒词'))
+    assert.ok(trace.some(x=>x.text==='回答1' && x.state==='已打断'))
+    assert.ok(trace.some(x=>x.text==='回答2' && x.state==='播报结束'))
+    transcript=''
+    packets.push({id:3,uid:'123',data,mime:'audio/wav'})
+    await delay(900)
+    assert.equal((await api('monitor')).rows[0].state,'未识别出文字')
+    assert.equal((await api('monitor',{})).rows.length,0)
+    assert.equal((await api('status')).status.call.turns.length,dialog.length)
   }
   const [a,b] = await Promise.all([api('call/end',{}),api('call/end',{})])
   assert.ok(a.ok && b.ok)

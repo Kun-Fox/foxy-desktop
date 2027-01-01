@@ -53,6 +53,14 @@
     .fo-muted { margin: 8px 0; color: var(--dsw-alias-label-tertiary, #6b7280); font-size: 12px; }
     .fo-members { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
     .fo-chip { border: 1px solid var(--dsw-alias-bg-layer-3, #e5e7eb); border-radius: 999px; background: transparent; color: inherit; font: inherit; font-size: 11px; padding: 3px 8px; cursor: pointer; }
+    .fo-monitor { max-height: 48vh; overflow:auto; margin-top:14px; padding-right:5px; }
+    .fo-line { border-radius:8px; margin:8px 0; padding:12px 14px; background:#182329; border-left:3px solid #60c9c2; }
+    .fo-line.out { background:#2b211e; border-color:#fa9765 }
+    .fo-line header { display:flex; align-items:center; flex-wrap:wrap; gap:9px; color:#b9c4d0; font-size:12px }
+    .fo-line strong { color:#85e2dc }
+    .fo-line.out strong { color:#ffb590 }
+    .fo-line time { margin-left:auto; font-variant-numeric:tabular-nums }
+    .fo-line p { white-space:pre-wrap; overflow-wrap:anywhere; margin:7px 0 0; color:#f4f6fa; font-size:14px; line-height:1.6 }
     .fo-log { margin-top: 10px; border-top: 1px solid var(--dsw-alias-bg-layer-3, #e5e7eb); }
     .fo-row { padding: 9px 0; border-bottom: 1px solid var(--dsw-alias-bg-layer-3, #e5e7eb); font-size: 12px; }
     .fo-row small { color: var(--dsw-alias-label-tertiary, #6b7280); font-size: 11px; }
@@ -72,6 +80,41 @@
       h('button', { type: 'button', role: 'switch', 'aria-label': label, 'aria-checked': checked, disabled }),
       h('span', null, h('strong', null, label), hint ? h('small', null, hint) : null),
     )
+  }
+
+  function VoiceMonitor({settings}) {
+    const [view,setView] = React.useState({rows:[],phase:'连接中'})
+    const [filter,setFilter] = React.useState('all')
+    const [failure,setFailure] = React.useState('')
+    const version = React.useRef(0)
+    async function load(clear=false) {
+      const token = ++version.current
+      try {
+        const data = await request('/monitor',clear ? {method:'POST',body:'{}'} : {})
+        if (token === version.current) { setView(data); setFailure('') }
+      } catch (e) { if (token === version.current) setFailure(e.message) }
+    }
+    React.useEffect(()=>{
+      void load()
+      const off = window.observePage('foxy-oopz',()=>load(),600)
+      return ()=>{ version.current++; off() }
+    },[])
+    const rows = view.rows.filter(row=>filter==='all' || filter===row.kind)
+    return h(Section,{title:'语音测试',description:'对照识别原文与送去合成的台词。最新在上，保留最近 100 条，下一通自动清空。'},
+      h('div',{className:'fo-actions'},
+        h('span',{className:'fo-muted'},view.phase),
+        ...[['all','全部'],['in','语音识别'],['out','Foxy 输出']].map(([key,label])=>
+          h('button',{key,className:'fo-btn'+(key===filter?' primary':''),onClick:()=>setFilter(key)},label)),
+        h('button',{className:'fo-btn',disabled:!view.rows.length,onClick:()=>load(true)},'清空显示')),
+      failure && h('p',{className:'fo-alert fo-error'},failure),
+      h('div',{className:'fo-monitor',role:'log'},
+        !rows.length && h('p',{className:'fo-muted'},settings.sttProvider==='none'?'语音识别已关闭，请在「识别与合成」中开启。':view.phase==='未通话'?'在「语音频道」开始通话，说一句话后在这里查看结果。':'暂无匹配记录。说完后稍停，等待语音断句。'),
+        rows.map(r=>h('article',{className:'fo-line '+r.kind,key:r.id},
+          h('header',null,h('strong',null,r.kind==='in'?'识别 · '+r.name:r.name+' · 输出'),
+            h('span',null,r.engine),r.ms!=null && h('span',null,r.ms+' ms'),
+            h('span',null,r.state),h('time',null,new Date(r.at).toLocaleTimeString('zh-CN',{hour12:false}))),
+          r.text && h('p',null,r.text)))),
+      h('p',{className:'fo-muted'},'只显示允许转写的成员。播报状态来自本机，不能确认对方实际听到的声音。清空显示不影响通话记录。'))
   }
 
   function Field({ label, hint, children }) {
@@ -212,7 +255,7 @@
       notice ? h('p', { className: 'fo-alert fo-ok' }, notice) : null,
 
       h('div', { className: 'workspace-tabs' },
-        ...['账号连接', '语音频道', '识别与合成', '模型与记忆', '运行记录'].map(label =>
+        ...['账号连接', '语音频道', '识别与合成', '模型与记忆', '运行记录', '语音测试'].map(label =>
           h('button', { key: label, 'aria-pressed': tab === label, onClick: () => setTab(label) }, label)),
         h('button', { className: 'fo-btn primary', disabled: !!busy || !!status?.call || status?.joining || status?.ending || !dirtyRef.current, onClick: save }, busy === 'save' ? '保存中…' : dirtyRef.current ? '保存改动' : '保存设置'),
       ),
@@ -226,6 +269,7 @@
         h('span', null, status.channel),
         h('span', null, '已通话 ' + Math.max(0,Math.floor((Date.now() - Date.parse(status.call.startedAt))/60000)) + ' / ' + (status.settings?.maxCallMinutes || settings.maxCallMinutes) + ' 分钟'),
         h('button', { className: 'fo-btn danger', disabled: busy === 'end', onClick: () => action('end', '/call/end') }, '结束通话')),
+      tab === '语音测试' && h(VoiceMonitor,{settings}),
       tab === '账号连接' && h(Section, { title: '登录 OOPZ', description: '手机号和密码仅供本次登录使用。也可以展开下方选项，填写已有凭据。' },
         h('div', { className: 'fo-grid' },
           h(Field, { label: '手机号', hint: '仅用于本次登录，不会保存' }, h('input', { value: loginPhone, onChange: (e) => setLoginPhone(e.target.value) })),
@@ -297,7 +341,7 @@
           h('textarea',{rows:2,placeholder:'123456=小明',value:settings.speakerNames || '',onChange:e=>setField('speakerNames',e.target.value)})),
         status?.call && h('p',{className:'fo-muted'},'Foxy · ' + (status.call.phase || '等待发言') + (status.call.focus ? ' · 正在与 ' + status.call.focus + ' 连续对话' : '')),
         status?.call && h('p', { className: 'fo-muted' }, '本次收到的语音数字 ID  ' + (status.call.speakerIds?.join('、') || '等待成员说话')),
-        status?.call ? h(Field, { label: '实时转写', hint: '静音断句后自动追加；Foxy 的回复也会出现在这里。' },
+        status?.call ? h(Field, { label: '实时转写', hint: '查看识别原文、唤醒结果和被打断的台词，请打开「语音测试」。' },
           (status.call.turns || []).length
             ? h('div', { className: 'fo-log' }, status.call.turns.map((turn, index) => h('div', { className: 'fo-row', key: `${turn.at || ''}-${index}` },
               h('small', null, `${turn.speaker || '未知'}${turn.source ? ` · ${turn.source}` : ''}`),
